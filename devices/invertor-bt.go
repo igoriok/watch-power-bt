@@ -1,0 +1,325 @@
+package devices
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"slices"
+	"time"
+	"watch-power-bt/conf"
+	"watch-power-bt/io"
+	"watch-power-bt/metric"
+
+	"github.com/godbus/dbus/v5"
+	"github.com/muka/go-bluetooth/bluez/profile/adapter"
+	"github.com/muka/go-bluetooth/bluez/profile/agent"
+	"github.com/muka/go-bluetooth/bluez/profile/device"
+)
+
+const (
+	CHAR_0X2A01 = "00002a01-0000-1000-8000-00805f9b34fb"
+	CHAR_0X2A02 = "00002a02-0000-1000-8000-00805f9b34fb"
+	CHAR_0X2A03 = "00002a03-0000-1000-8000-00805f9b34fb"
+	CHAR_0X2A04 = "00002a04-0000-1000-8000-00805f9b34fb"
+	CHAR_0X2A05 = "00002a05-0000-1000-8000-00805f9b34fb" // (no perm)
+	CHAR_0X2A06 = "00002a06-0000-1000-8000-00805f9b34fb"
+	CHAR_0X2A07 = "00002a07-0000-1000-8000-00805f9b34fb"
+	CHAR_0X2A08 = "00002a08-0000-1000-8000-00805f9b34fb"
+	CHAR_0X2A09 = "00002a09-0000-1000-8000-00805f9b34fb"
+	CHAR_0X2A0B = "00002a0b-0000-1000-8000-00805f9b34fb"
+
+	CHAR_0X2A0C = "00002a0c-0000-1000-8000-00805f9b34fb"
+	CHAR_0X2A0D = "00002a0d-0000-1000-8000-00805f9b34fb"
+	CHAR_0X2A0E = "00002a0e-0000-1000-8000-00805f9b34fb" // (optional)
+
+	ACTION_POINTER_INDEX_MASK = 65280
+)
+
+// invertorBtLayouts are the layouts of the characteristics that hold the values of the inverter,
+// by the UUID of the characteristic.
+var invertorBtLayouts = map[string]io.Layout{
+
+	CHAR_0X2A03: {
+		io.NewSegment(0, 2, io.UInt16Div(10), metric.NewGauge("ac_input_voltage", "AC input voltage", "%.1f V")),
+		io.NewSegment(2, 2, io.UInt16Div(10), metric.NewGauge("ac_input_frequency", "AC input frequency", "%.1f Hz")),
+		io.NewSegment(4, 2, io.UInt16Div(10), metric.NewGauge("ac_output_voltage", "AC output voltage", "%.1f V")),
+		io.NewSegment(6, 2, io.UInt16Div(10), metric.NewGauge("ac_output_frequency", "AC output frequency", "%.1f Hz")),
+		io.NewSegment(8, 2, io.UInt16, metric.NewGauge("ac_output_apparent_power", "AC output apparent power", "%d VA")),
+		io.NewSegment(10, 2, io.UInt16, metric.NewGauge("ac_output_active_power", "AC output active power", "%d W")),
+		io.NewSegment(12, 2, io.UInt16, metric.NewGauge("ac_output_load", "AC output load", "%d %%")),
+		io.NewSegment(14, 2, io.UInt16, metric.NewGauge("bus_voltage", "Bus voltage", "%d V")),
+		io.NewSegment(16, 2, io.UInt16Div(100), metric.NewGauge("battery_voltage", "Battery voltage", "%.2f V")),
+		io.NewSegment(18, 2, io.UInt16, metric.NewGauge("battery_charging_current", "Battery charging current", "%d A")),
+	},
+
+	CHAR_0X2A04: {
+		io.NewSegment(0, 2, io.UInt16, metric.NewGauge("battery_capacity", "Battery capacity", "%d %%")),
+		io.NewSegment(2, 2, io.UInt16, metric.NewGauge("inverter_heat_sink_temperature", "Temperature of the heat sink of the inverter", "%d °C")),
+		io.NewSegment(4, 2, io.UInt16, metric.NewGauge("battery_discharge_current", "Battery discharge current", "%d A")),
+		io.NewSegment(6, 1, invertorBtStatus, metric.NewString("status", "Status bits of the inverter")),
+		io.NewSegment(12, 1, io.String, metric.NewString("mode", "Work mode of the inverter, like L for line")),
+		io.NewSegment(14, 2, invertorBtAcInputPower, metric.NewGauge("ac_input_power", "AC input power", "%d W")),
+	},
+
+	CHAR_0X2A05: {
+		io.NewSegment(0, 2, io.UInt16Div(10), metric.NewGauge("nominal_ac_input_voltage", "Nominal AC input voltage", "%.1f V")),
+		io.NewSegment(8, 2, io.UInt16Div(10), metric.NewGauge("nominal_ac_input_current", "Nominal AC input current", "%.1f A")),
+		io.NewSegment(14, 2, io.UInt16Div(10), metric.NewGauge("rated_battery_voltage", "Rated battery voltage", "%.1f V")),
+		io.NewSegment(4, 2, io.UInt16Div(10), metric.NewGauge("nominal_ac_output_voltage", "Nominal AC output voltage", "%.1f V")),
+		io.NewSegment(6, 2, io.UInt16Div(10), metric.NewGauge("nominal_ac_output_frequency", "Nominal AC output frequency", "%.1f Hz")),
+		io.NewSegment(8, 2, io.UInt16Div(10), metric.NewGauge("nominal_ac_output_current", "Nominal AC output current", "%.1f A")),
+		io.NewSegment(10, 2, io.UInt16, metric.NewGauge("nominal_ac_output_apparent_power", "Nominal AC output apparent power", "%d VA")),
+		io.NewSegment(12, 2, io.UInt16, metric.NewGauge("nominal_ac_output_active_power", "Nominal AC output active power", "%d W")),
+	},
+}
+
+// invertorBtStatus is the 3 status bits of a byte, as text.
+func invertorBtStatus(_, raw []byte) (interface{}, bool) {
+
+	bits := getBitArray(raw[0])
+
+	return fmt.Sprintf("%v%v%v", bits[5], bits[6], bits[7]), true
+}
+
+// invertorBtAcInputPower is the AC input power, which the inverter only reports if byte 13 is 1.
+func invertorBtAcInputPower(frame, raw []byte) (interface{}, bool) {
+
+	if frame[13] != 1 {
+		return nil, false
+	}
+
+	return io.UInt16(frame, raw)
+}
+
+type invertorBtDevice struct {
+	addr string
+
+	// interval is how often a stream reads the inverter.
+	interval time.Duration
+}
+
+// invertorBtDefaultInterval is how often a stream reads the inverter when conf.InverterBtConf does not say.
+const invertorBtDefaultInterval = 10 * time.Second
+
+// NewInvertorBtDevice creates the inverter device.
+func NewInvertorBtDevice(cfg conf.InverterBtConf) (Device, error) {
+
+	if cfg.Interval < 0 {
+		return nil, fmt.Errorf("interval must not be negative, got %v", cfg.Interval)
+	}
+
+	if cfg.Interval == 0 {
+		cfg.Interval = invertorBtDefaultInterval
+	}
+
+	return &invertorBtDevice{
+		addr:     cfg.Mac,
+		interval: cfg.Interval,
+	}, nil
+}
+
+// Stream reads the inverter every interval and sends what it read to emit, until ctx is done. The inverter
+// cannot push its values, so every read connects, reads the characteristics and disconnects.
+func (bt *invertorBtDevice) Stream(ctx context.Context, emit func([]metric.Metric)) error {
+	return Poll(ctx, bt, bt.interval, emit)
+}
+
+func (bt *invertorBtDevice) Read() ([]metric.Metric, error) {
+
+	chars, err := getCharacteristics(bt.addr, []string{CHAR_0X2A01, CHAR_0X2A02, CHAR_0X2A03, CHAR_0X2A04, CHAR_0X2A05, CHAR_0X2A06, CHAR_0X2A07, CHAR_0X2A08, CHAR_0X2A09, CHAR_0X2A0B})
+
+	if err != nil {
+		return nil, err
+	}
+
+	var metrics []metric.Metric
+
+	// In the order of the characteristics, so that the metrics always come in the same order.
+	for _, key := range slices.Sorted(maps.Keys(chars)) {
+
+		metrics = append(metrics, invertorBtLayouts[key].Decode(chars[key])...)
+	}
+
+	return metrics, nil
+}
+
+func getCharacteristics(addr string, uuids []string) (map[string][]byte, error) {
+
+	// Only one device at a time is found and connected, the Bluetooth stack does not discover twice.
+	unlock, err := lockSetup(context.Background())
+
+	if err != nil {
+		return nil, err
+	}
+
+	dev, err := connectDevice(addr)
+
+	unlock()
+
+	if err != nil {
+		return nil, err
+	}
+
+	defer dev.Disconnect()
+
+	btLog.Print("Reading...")
+
+	chars, err := dev.GetCharacteristics()
+
+	if err != nil {
+		return nil, err
+	}
+
+	values := make(map[string][]byte)
+
+	for _, char := range chars {
+
+		uuid := char.Properties.UUID
+
+		if slices.Contains(uuids, uuid) {
+
+			value, err := char.ReadValue(make(map[string]interface{}))
+
+			if err != nil {
+				btLog.Printf("Reading %s failed: %v", uuid, err)
+				continue
+			}
+
+			btLog.Printf("Read %s: %d bytes", uuid, len(value))
+
+			values[uuid] = value
+		}
+	}
+
+	return values, nil
+}
+
+func connectDevice(addr string) (*device.Device1, error) {
+
+	dev, err := findDervice(addr)
+
+	if err != nil {
+		return nil, err
+	}
+
+	if dev.Properties.Connected {
+		return dev, nil
+	}
+
+	if !dev.Properties.Paired {
+
+		err = pairDevice(dev)
+
+		if err != nil {
+			return dev, err
+		}
+	}
+
+	btLog.Print("Connecting...")
+
+	err = dev.Connect()
+
+	if err != nil {
+		return dev, nil
+	}
+
+	btLog.Print("Connected!")
+
+	return dev, nil
+}
+
+func findDervice(addr string) (*device.Device1, error) {
+
+	a, err := adapter.GetDefaultAdapter()
+
+	if err != nil {
+		return nil, err
+	}
+
+	//a.SetPairable(false)
+	//a.SetDiscoverable(false)
+	//a.SetPowered(true)
+
+	dev, _ := a.GetDeviceByAddress(addr)
+
+	if dev != nil {
+		return dev, nil
+	}
+
+	btLog.Print("Discovering...")
+
+	err = a.StartDiscovery()
+
+	if err != nil {
+		return nil, err
+	}
+
+	defer a.StopDiscovery()
+
+	ch, cancel, _ := a.OnDeviceDiscovered()
+	defer cancel()
+
+	for e := range ch {
+
+		if e.Type == adapter.DeviceRemoved {
+			continue
+		}
+
+		dev, _ := device.NewDevice1(e.Path)
+
+		if dev.Properties.Address == addr {
+
+			btLog.Print("Found!")
+
+			return dev, nil
+		}
+	}
+
+	return nil, nil
+}
+
+func pairDevice(dev *device.Device1) error {
+
+	conn, err := dbus.SystemBus()
+
+	if err != nil {
+		return err
+	}
+
+	ag := agent.NewSimpleAgent()
+
+	err = agent.ExposeAgent(conn, ag, agent.CapNoInputNoOutput, true)
+
+	if err != nil {
+		return err
+	}
+
+	defer agent.RemoveAgent(ag)
+
+	btLog.Print("Pairing...")
+
+	err = dev.Pair()
+
+	if err != nil {
+		return err
+	}
+
+	err = dev.SetTrusted(true)
+
+	if err != nil {
+		return err
+	}
+
+	btLog.Print("Paired!")
+
+	return nil
+}
+
+func getBitArray(b byte) [8]byte {
+	var bits = [8]byte{}
+	for i := 7; i >= 0; i-- {
+		bits[i] = b & 1
+		b = b >> 1
+	}
+	return bits
+}

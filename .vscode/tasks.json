@@ -3,14 +3,27 @@
     "cwd": "${workspaceFolder}",
 	"tasks": [
 		{
-			"type": "go",
+			"type": "process",
 			"label": "go: build package",
-			"command": "build",
+			"command": "go",
+			"args": [
+				"build",
+				"-o",
+				"watch-power-bt",
+				"."
+			],
+			"options": {
+				"env": {
+					"GOOS": "linux",
+					"GOARCH": "amd64",
+					"CGO_ENABLED": "0"
+				}
+			},
 			"problemMatcher": [
 				"$go"
 			],
 			"group": "build",
-			"detail": "go build"
+			"detail": "go build for linux/amd64"
 		}
 	]
 }

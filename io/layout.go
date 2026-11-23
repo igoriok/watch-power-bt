@@ -1,0 +1,99 @@
+// Package io describes the layout of binary records as a list of segments and decodes records with it.
+package io
+
+import (
+	"encoding/binary"
+	"strings"
+
+	"watch-power-bt/metric"
+)
+
+// Segment is a field of a record: the Size bytes at Offset, read by Reader and reported as the metric
+// that Metric describes.
+type Segment struct {
+	Offset int
+	Size   int
+	Reader SegmentReader
+	Metric metric.Def
+}
+
+// NewSegment returns the segment of the given field.
+func NewSegment(offset, size int, reader SegmentReader, def metric.Def) Segment {
+	return Segment{Offset: offset, Size: size, Reader: reader, Metric: def}
+}
+
+// Layout describes the fields of a record as a list of segments.
+type Layout []Segment
+
+// Decode returns the metric of every segment of the record, in the order of the layout. A segment
+// whose reader reports that there is no value is left out.
+func (l Layout) Decode(frame []byte) []metric.Metric {
+
+	metrics := make([]metric.Metric, 0, len(l))
+
+	for _, s := range l {
+
+		value, ok := s.Reader(frame, frame[s.Offset:s.Offset+s.Size])
+
+		if ok {
+			metrics = append(metrics, metric.Metric{Def: s.Metric, Value: value})
+		}
+	}
+
+	return metrics
+}
+
+// SegmentReader reads the value of a segment from its bytes. raw is the segment, frame is the whole
+// record for readers that depend on other fields. ok is false when the segment has no value.
+type SegmentReader func(frame, raw []byte) (value interface{}, ok bool)
+
+// value makes a SegmentReader of a function that always has a value and only needs the segment.
+func value(read func(raw []byte) interface{}) SegmentReader {
+
+	return func(_, raw []byte) (interface{}, bool) {
+		return read(raw), true
+	}
+}
+
+// The readers of the numbers, which are little-endian.
+var (
+	UInt8  = value(func(raw []byte) interface{} { return raw[0] })
+	UInt16 = value(func(raw []byte) interface{} { return binary.LittleEndian.Uint16(raw) })
+	UInt32 = value(func(raw []byte) interface{} { return binary.LittleEndian.Uint32(raw) })
+
+	// Bool is true when the byte is not zero.
+	Bool = value(func(raw []byte) interface{} { return raw[0] != 0 })
+
+	// String is ASCII text, the 0x00 padding is ignored.
+	String = value(func(raw []byte) interface{} {
+		return strings.ReplaceAll(string(raw), "\x00", "")
+	})
+)
+
+// Int16Div converts an int16 to a float32 and divides it by divisor.
+func Int16Div(divisor float32) SegmentReader {
+	return value(func(raw []byte) interface{} {
+		return float32(int16(binary.LittleEndian.Uint16(raw))) / divisor
+	})
+}
+
+// UInt16Div converts a uint16 to a float32 and divides it by divisor.
+func UInt16Div(divisor float32) SegmentReader {
+	return value(func(raw []byte) interface{} {
+		return float32(binary.LittleEndian.Uint16(raw)) / divisor
+	})
+}
+
+// UInt32Div converts a uint32 to a float32 and divides it by divisor.
+func UInt32Div(divisor float32) SegmentReader {
+	return value(func(raw []byte) interface{} {
+		return float32(binary.LittleEndian.Uint32(raw)) / divisor
+	})
+}
+
+// Int32Div converts an int32 to a float32 and divides it by divisor.
+func Int32Div(divisor float32) SegmentReader {
+	return value(func(raw []byte) interface{} {
+		return float32(int32(binary.LittleEndian.Uint32(raw))) / divisor
+	})
+}

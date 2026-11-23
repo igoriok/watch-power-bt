@@ -1,0 +1,45 @@
+package devices
+
+import (
+	"context"
+	"time"
+
+	"watch-power-bt/metric"
+)
+
+// Poll streams a device that cannot push its metrics: it reads the device at once and then every
+// interval and sends what it read to emit. It returns nil when ctx is done and the error of a read
+// that failed.
+func Poll(ctx context.Context, device Device, interval time.Duration, emit func([]metric.Metric)) error {
+
+	timer := time.NewTimer(0)
+	defer timer.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-timer.C:
+		}
+
+		// select picks at random when both are ready, a context that is done must not cause another read.
+		if ctx.Err() != nil {
+			return nil
+		}
+
+		metrics, err := device.Read()
+
+		// The read may have ended because of the context, which is not a failure.
+		if ctx.Err() != nil {
+			return nil
+		}
+
+		if err != nil {
+			return err
+		}
+
+		emit(metrics)
+
+		timer.Reset(interval)
+	}
+}

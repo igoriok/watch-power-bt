@@ -5,6 +5,8 @@ import (
 	"log"
 	"os"
 
+	"watch-power-bt/metric"
+
 	mqtt "github.com/eclipse/paho.mqtt.golang"
 )
 
@@ -28,9 +30,9 @@ func NewMqttOutput(server string, topic string) Output {
 	}
 }
 
-func (output *mqttOutput) Write(data map[string]interface{}) error {
+func (output *mqttOutput) Write(metrics []metric.Metric) error {
 
-	body, err := json.Marshal(data)
+	body, err := json.Marshal(metric.Values(metrics))
 
 	if err != nil {
 		return err
