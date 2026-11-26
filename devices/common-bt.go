@@ -229,7 +229,7 @@ func btDiscoverCharacteristics(dev bluetooth.Device, uuid string) ([]bluetooth.D
 
 // btNotifyTo returns the callback for the notifications of a characteristic. It sends a copy of the data
 // to values, until done is closed, so that a reader that has stopped does not block the Bluetooth stack.
-// The notifications are not logged, they are counted by the device.
+// The notifications are not logged.
 func btNotifyTo(values chan<- []byte, done <-chan struct{}) func(buf []byte) {
 
 	return func(buf []byte) {
@@ -244,8 +244,7 @@ func btNotifyTo(values chan<- []byte, done <-chan struct{}) func(buf []byte) {
 	}
 }
 
-// btWrite writes the data to the characteristic without waiting for a response. The writes are not logged,
-// they are counted by the device.
+// btWrite writes the data to the characteristic without waiting for a response. The writes are not logged.
 func btWrite(char bluetooth.DeviceCharacteristic, data []byte) error {
 
 	_, err := char.WriteWithoutResponse(data)
