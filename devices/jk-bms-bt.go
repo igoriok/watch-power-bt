@@ -265,7 +265,15 @@ func (conn *jkBmsBtConn) readDeviceInfo(ctx context.Context) ([]metrics.Metric, 
 		return nil, err
 	}
 
-	return conn.receive(ctx, "device info", conn.conf.InfoTimeout, conn.handler.GetInfo)
+	info, err := conn.receive(ctx, "device info", conn.conf.InfoTimeout, conn.handler.GetInfo)
+
+	if err != nil {
+		return nil, err
+	}
+
+	jkBmsBtLog.Print("Received device info")
+
+	return info, nil
 }
 
 // readCellData asks the BMS for the cell data record and waits for it.
@@ -277,7 +285,15 @@ func (conn *jkBmsBtConn) readCellData(ctx context.Context) ([]metrics.Metric, er
 		return nil, err
 	}
 
-	return conn.receive(ctx, "cell data", conn.conf.CellDataTimeout, conn.handler.GetCellData)
+	data, err := conn.receive(ctx, "cell data", conn.conf.CellDataTimeout, conn.handler.GetCellData)
+
+	if err != nil {
+		return nil, err
+	}
+
+	jkBmsBtLog.Print("Received cell data")
+
+	return data, nil
 }
 
 // requestCellData asks the BMS for the cell data record.

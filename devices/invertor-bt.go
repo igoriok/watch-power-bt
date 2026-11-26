@@ -185,11 +185,11 @@ func getCharacteristics(addr string, uuids []string) (map[string][]byte, error) 
 				continue
 			}
 
-			btLog.Printf("Read %s: %d bytes", uuid, len(value))
-
 			values[uuid] = value
 		}
 	}
+
+	btLog.Print("Received the values of the inverter")
 
 	return values, nil
 }
@@ -215,7 +215,7 @@ func connectDevice(addr string) (*device.Device1, error) {
 		}
 	}
 
-	btLog.Print("Connecting...")
+	btLog.Printf("Connecting to %s...", addr)
 
 	err = dev.Connect()
 

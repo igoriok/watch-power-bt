@@ -1,9 +1,11 @@
 package devices
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
+	"log"
 	"net"
 	"strconv"
 	"strings"
@@ -987,6 +989,47 @@ func TestSolarmanOptionalBlock(t *testing.T) {
 			t.Errorf("got error %v, want a modbus exception", err)
 		}
 	})
+}
+
+func TestSolarmanLogsTheRead(t *testing.T) {
+
+	// log to a buffer and put the logger back afterwards
+	var buf bytes.Buffer
+
+	original := solarmanLog
+	solarmanLog = log.New(&buf, "solarman: ", 0)
+
+	t.Cleanup(func() { solarmanLog = original })
+
+	logger := newFakeLogger(t)
+	logger.registers = map[uint16]uint16{184: 5555}
+
+	device, err := NewSolarmanDevice(logger.config())
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := device.Read(); err != nil {
+		t.Fatal(err)
+	}
+
+	got := buf.String()
+
+	// One message for the whole read, not one for every request.
+	if n := strings.Count(got, "solarman: Requesting the registers of the inverter...\n"); n != 1 {
+		t.Errorf("the log has the message of the read %d times, want once:\n%s", n, got)
+	}
+
+	// And one that confirms that the registers arrived.
+	if n := strings.Count(got, "solarman: Received the registers of the inverter\n"); n != 1 {
+		t.Errorf("the log has the confirmation %d times, want once:\n%s", n, got)
+	}
+
+	// Only what is asked for is logged, never what the inverter answered.
+	if strings.Contains(got, "5555") {
+		t.Errorf("the log has the value of a register:\n%s", got)
+	}
 }
 
 func TestSolarmanMaxRegisters(t *testing.T) {

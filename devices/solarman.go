@@ -36,8 +36,8 @@ const (
 	solarmanReadSize = 1024
 )
 
-// solarmanLog is the logger of the Solarman V5 devices, every message starts with "solarman: ". It says
-// how much was sent and received, never the data.
+// solarmanLog is the logger of the Solarman V5 devices, every message starts with "solarman: ". It never
+// logs the data that was sent or received.
 var solarmanLog = log.New(log.Writer(), "solarman: ", log.LstdFlags|log.Lmsgprefix)
 
 // solarmanDevice is an inverter that is read through its Solarman Wi-Fi data logger over TCP. A read
@@ -200,13 +200,15 @@ func (s *solarmanDevice) dial(ctx context.Context) (*solarmanConn, error) {
 
 	dialer := net.Dialer{Timeout: s.conf.Timeout}
 
+	solarmanLog.Printf("Connecting to %s...", address)
+
 	conn, err := dialer.DialContext(ctx, "tcp", address)
 
 	if err != nil {
 		return nil, fmt.Errorf("connect to %s: %w", address, err)
 	}
 
-	solarmanLog.Printf("Connected to %s", address)
+	solarmanLog.Print("Connected!")
 
 	return &solarmanConn{
 		conf: s.conf,
@@ -246,6 +248,8 @@ func (c *solarmanConn) Close() error {
 // exception is skipped and passed to unsupported, which can be nil.
 func (c *solarmanConn) read(ctx context.Context, blocks []solarmanBlock, unsupported func(solarmanBlock)) ([]metrics.Metric, error) {
 
+	solarmanLog.Print("Requesting the registers of the inverter...")
+
 	var metrics []metrics.Metric
 
 	for _, block := range blocks {
@@ -272,6 +276,8 @@ func (c *solarmanConn) read(ctx context.Context, blocks []solarmanBlock, unsuppo
 
 		metrics = append(metrics, block.layout.Decode(registers)...)
 	}
+
+	solarmanLog.Print("Received the registers of the inverter")
 
 	return metrics, nil
 }
@@ -318,8 +324,6 @@ func (c *solarmanConn) readRegisters(ctx context.Context, function byte, start, 
 	request := proto.ModbusReadRequest(c.conf.SlaveID, function, start, count)
 	frame := proto.SolarmanV5Request(c.conf.Serial, uint16(c.seq), request)
 
-	solarmanLog.Printf("Writing %d bytes", len(frame))
-
 	_, err = c.conn.Write(frame)
 
 	if err != nil {
@@ -335,8 +339,6 @@ func (c *solarmanConn) readRegisters(ctx context.Context, function byte, start, 
 		if err != nil {
 			return nil, solarmanIOError(ctx, err)
 		}
-
-		solarmanLog.Printf("Read %d bytes", n)
 
 		registers, answered, err := c.handle(c.assembler.Push(buf[:n]), request)
 
@@ -355,8 +357,6 @@ func (c *solarmanConn) handle(frames [][]byte, request []byte) (registers []byte
 		if proto.SolarmanV5IsProtocolFrame(frame) {
 
 			response := proto.SolarmanV5TimeResponse(frame, time.Now())
-
-			solarmanLog.Printf("Writing %d bytes", len(response))
 
 			// The data logger is told the time to be content, a failure to do so shows in the next read.
 			_, _ = c.conn.Write(response)

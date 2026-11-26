@@ -64,7 +64,7 @@ func btConnect(ctx context.Context, address string, discoveryTimeout time.Durati
 		return bluetooth.Device{}, err
 	}
 
-	btLog.Print("Connecting...")
+	btLog.Printf("Connecting to %s...", address)
 
 	for attempt := 1; ; attempt++ {
 
