@@ -51,6 +51,11 @@ type solarmanDevice struct {
 	// unsupported holds the start of the optional blocks that the inverter answered with an exception. It does
 	// not have them, so it is not asked for them again.
 	unsupported sync.Map
+
+	// conn is the connection that the reads share when the configuration keeps it open. It is opened by the
+	// first read, closed by a read that fails and by Close. mu guards it.
+	mu   sync.Mutex
+	conn *solarmanConn
 }
 
 // NewSolarmanDevice creates the device of an inverter behind a Solarman data logger.
@@ -68,67 +73,74 @@ func NewSolarmanDevice(cfg conf.SolarmanConf) (Device, error) {
 	}, nil
 }
 
-// Read connects to the data logger, reads the registers once and disconnects.
-func (s *solarmanDevice) Read() ([]metrics.Metric, error) {
-	return s.readOnce(context.Background())
-}
+// Read reads the registers once. It connects for every read, so that the data logger is free for others in
+// between, unless the configuration keeps the connection open: then the reads share one connection until
+// a read fails or the device is closed. Only one device at a time talks to a data logger.
+func (s *solarmanDevice) Read(ctx context.Context) ([]metrics.Metric, error) {
 
-// Stream reads the inverter every interval and sends what it read to emit, until ctx is done. It connects
-// for every read, so that the data logger is free for others in between, unless the configuration keeps
-// the connection open for all the reads.
-func (s *solarmanDevice) Stream(ctx context.Context, emit func([]metrics.Metric)) error {
+	unlock, err := lockSolarmanEndpoint(ctx, s.address())
+
+	if err != nil {
+		return nil, err
+	}
+
+	defer unlock()
 
 	if !s.conf.KeepOpen {
-		return Poll(ctx, func() ([]metrics.Metric, error) { return s.readOnce(ctx) }, s.conf.Interval, emit)
+
+		conn, err := s.dial(ctx)
+
+		if err != nil {
+			return nil, err
+		}
+
+		defer conn.Close()
+
+		return conn.read(ctx, s.wanted(), s.markUnsupported)
 	}
 
-	conn, err := s.dial(ctx)
+	s.mu.Lock()
+	defer s.mu.Unlock()
 
+	if s.conn == nil {
+
+		s.conn, err = s.dial(ctx)
+
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	metrics, err := s.conn.read(ctx, s.wanted(), s.markUnsupported)
+
+	// The connection is in an unknown state after a failure, the next read connects again.
 	if err != nil {
-		return solarmanStreamError(ctx, err)
+		_ = s.conn.Close()
+		s.conn = nil
 	}
 
-	defer conn.Close()
-
-	err = Poll(ctx, func() ([]metrics.Metric, error) { return s.readConn(ctx, conn) }, s.conf.Interval, emit)
-
-	return solarmanStreamError(ctx, err)
+	return metrics, err
 }
 
-// readOnce connects, reads the registers and disconnects. Only one device at a time talks to a data logger.
-func (s *solarmanDevice) readOnce(ctx context.Context) ([]metrics.Metric, error) {
-
-	unlock, err := lockSolarmanEndpoint(ctx, s.address())
-
-	if err != nil {
-		return nil, err
-	}
-
-	defer unlock()
-
-	conn, err := s.dial(ctx)
-
-	if err != nil {
-		return nil, err
-	}
-
-	defer conn.Close()
-
-	return conn.read(ctx, s.wanted(), s.markUnsupported)
+// Interval is how often a stream reads the inverter.
+func (s *solarmanDevice) Interval() time.Duration {
+	return s.conf.Interval
 }
 
-// readConn reads the registers on a connection that is open. Only one device at a time talks to a data logger.
-func (s *solarmanDevice) readConn(ctx context.Context, conn *solarmanConn) ([]metrics.Metric, error) {
+// Close closes the connection that is kept open, if there is one. Reading again connects again.
+func (s *solarmanDevice) Close() error {
 
-	unlock, err := lockSolarmanEndpoint(ctx, s.address())
+	s.mu.Lock()
+	defer s.mu.Unlock()
 
-	if err != nil {
-		return nil, err
+	if s.conn == nil {
+		return nil
 	}
 
-	defer unlock()
+	err := s.conn.Close()
+	s.conn = nil
 
-	return conn.read(ctx, s.wanted(), s.markUnsupported)
+	return err
 }
 
 // wanted are the blocks that a read asks for: the ones of the model, without the optional blocks that the
@@ -212,16 +224,6 @@ func (s *solarmanDevice) dial(ctx context.Context) (*solarmanConn, error) {
 		// Like pysolarman, the first sequence number is random. The data logger echoes it.
 		seq: byte(rand.IntN(0xfe) + 1),
 	}, nil
-}
-
-// solarmanStreamError is nil when the stream ended because ctx is done, which is how a stream is stopped.
-func solarmanStreamError(ctx context.Context, err error) error {
-
-	if ctx.Err() != nil {
-		return nil
-	}
-
-	return err
 }
 
 // solarmanConn is an open connection to a Solarman data logger.

@@ -12,39 +12,25 @@ import (
 	"watch-power-bt/metrics"
 )
 
-// fakeDevice is a device that returns what it is given. Its stream is the one that is given, or it
-// sends nothing until the context is done.
+// fakeDevice is a device that returns what it is given.
 type fakeDevice struct {
 	metrics []metrics.Metric
 	err     error
-	stream  func(ctx context.Context, emit func([]metrics.Metric)) error
 }
 
-func (f fakeDevice) Read() ([]metrics.Metric, error) { return f.metrics, f.err }
+func (f fakeDevice) Read(context.Context) ([]metrics.Metric, error) { return f.metrics, f.err }
 
-func (f fakeDevice) Stream(ctx context.Context, emit func([]metrics.Metric)) error {
-
-	if f.stream != nil {
-		return f.stream(ctx, emit)
-	}
-
-	<-ctx.Done()
-
-	return nil
-}
+func (f fakeDevice) Interval() time.Duration { return time.Second }
 
 // untouchedDevice fails the test when it is used.
 type untouchedDevice struct{ t *testing.T }
 
-func (u untouchedDevice) Read() ([]metrics.Metric, error) {
+func (u untouchedDevice) Read(context.Context) ([]metrics.Metric, error) {
 	u.t.Error("the device must not be read")
 	return nil, nil
 }
 
-func (u untouchedDevice) Stream(context.Context, func([]metrics.Metric)) error {
-	u.t.Error("the device must not be streamed")
-	return nil
-}
+func (u untouchedDevice) Interval() time.Duration { return time.Second }
 
 func TestPromHandler(t *testing.T) {
 

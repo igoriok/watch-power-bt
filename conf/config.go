@@ -61,8 +61,8 @@ type JkBmsBtConf struct {
 	ServicesTimeout  time.Duration `yaml:"services_timeout"`
 	DiscoveryTimeout time.Duration `yaml:"discovery_timeout"`
 
-	// Interval is the shortest time between the metrics that a stream sends, the records that the BMS
-	// sends in between are skipped. A value that is not set (zero) uses the default of the device.
+	// Interval is how often a stream takes the latest of the records that the BMS keeps sending, the ones
+	// in between are skipped. A value that is not set (zero) uses the default of the device.
 	Interval time.Duration `yaml:"interval"`
 
 	// ConnectAttempts is how many times to try to connect. A value that is not set (zero) uses the default of the device.

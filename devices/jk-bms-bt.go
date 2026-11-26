@@ -38,12 +38,16 @@ const (
 // jkBmsBtLog is the logger of the JK BMS, every message starts with the name of the device type.
 var jkBmsBtLog = log.New(log.Writer(), "jk-bms-bt: ", log.LstdFlags|log.Lmsgprefix)
 
-// jkBmsBtDevice is a JK BMS that is read over Bluetooth LE. It creates the jkBmsBtConn with jkBmsBtConnect,
-// which finds the BMS and connects to it, and the connection does everything else.
+// jkBmsBtDevice is a JK BMS that is read over Bluetooth LE. The BMS keeps sending its cell data once it is
+// asked for it, so the first read connects and subscribes in the background and every read returns the
+// latest record, until the device is closed. It creates the jkBmsBtConn with jkBmsBtConnect, which finds
+// the BMS and connects to it, and the connection does everything else.
 type jkBmsBtDevice struct {
 	// conf is the configuration with the defaults applied, see jkBmsBtResolveConf.
 	conf   conf.JkBmsBtConf
 	layout io.Layout
+
+	latest *latest
 }
 
 // NewJkBmsBtDevice creates the JK BMS device.
@@ -61,41 +65,46 @@ func NewJkBmsBtDevice(cfg conf.JkBmsBtConf) (Device, error) {
 		return nil, err
 	}
 
-	return &jkBmsBtDevice{
+	j := &jkBmsBtDevice{
 		conf:   cfg,
 		layout: layout,
-	}, nil
+	}
+
+	j.latest = newLatest(j.subscribe)
+
+	return j, nil
 }
 
-// Read connects, reads the device info and the cell data once and disconnects.
-func (j *jkBmsBtDevice) Read() ([]metrics.Metric, error) {
+// Read returns the device info together with the latest cell data record. The first read connects and
+// waits for the first record, the connection stays open for the reads after it until Close. When the
+// connection fails, the next read returns the error and the one after it connects again.
+func (j *jkBmsBtDevice) Read(ctx context.Context) ([]metrics.Metric, error) {
+	return j.latest.Read(ctx)
+}
 
-	ctx := context.Background()
+// Close disconnects from the BMS.
+func (j *jkBmsBtDevice) Close() error {
+	return j.latest.Close()
+}
+
+// Interval is how often a stream takes the latest cell data record.
+func (j *jkBmsBtDevice) Interval() time.Duration {
+	return j.conf.Interval
+}
+
+// subscribe connects and sends the device info together with every cell data record that the BMS keeps
+// sending, until ctx is done or the connection fails.
+func (j *jkBmsBtDevice) subscribe(ctx context.Context, emit func([]metrics.Metric)) error {
 
 	conn, err := jkBmsBtConnect(ctx, j.conf, j.layout)
 
 	if err != nil {
-		return nil, err
+		return err
 	}
 
 	defer conn.Close()
 
-	return conn.read(ctx)
-}
-
-// Stream connects and sends the device info together with the cell data records that the BMS keeps
-// sending, at most one per interval, until ctx is done or the connection fails.
-func (j *jkBmsBtDevice) Stream(ctx context.Context, emit func([]metrics.Metric)) error {
-
-	conn, err := jkBmsBtConnect(ctx, j.conf, j.layout)
-
-	if err != nil {
-		return jkBmsBtStreamError(ctx, err)
-	}
-
-	defer conn.Close()
-
-	return jkBmsBtStreamError(ctx, conn.stream(ctx, emit))
+	return conn.stream(ctx, emit)
 }
 
 // jkBmsBtConn is an open Bluetooth connection to a JK BMS. It sends the requests and passes the
@@ -235,24 +244,6 @@ func (conn *jkBmsBtConn) startNotifications(ctx context.Context) error {
 	return fmt.Errorf("none of the %d characteristics of the BMS sends notifications: %w", len(chars), errors.Join(errs...))
 }
 
-// read reads the device info and the cell data once.
-func (conn *jkBmsBtConn) read(ctx context.Context) ([]metrics.Metric, error) {
-
-	info, err := conn.readDeviceInfo(ctx)
-
-	if err != nil {
-		return nil, err
-	}
-
-	data, err := conn.readCellData(ctx)
-
-	if err != nil {
-		return nil, err
-	}
-
-	return slices.Concat(info, data), nil
-}
-
 // readDeviceInfo asks the BMS for the device info record and waits for it. The BMS only answers
 // cell data requests after it has been asked for its device info.
 func (conn *jkBmsBtConn) readDeviceInfo(ctx context.Context) ([]metrics.Metric, error) {
@@ -274,26 +265,6 @@ func (conn *jkBmsBtConn) readDeviceInfo(ctx context.Context) ([]metrics.Metric, 
 	jkBmsBtLog.Print("Received device info")
 
 	return info, nil
-}
-
-// readCellData asks the BMS for the cell data record and waits for it.
-func (conn *jkBmsBtConn) readCellData(ctx context.Context) ([]metrics.Metric, error) {
-
-	err := conn.requestCellData()
-
-	if err != nil {
-		return nil, err
-	}
-
-	data, err := conn.receive(ctx, "cell data", conn.conf.CellDataTimeout, conn.handler.GetCellData)
-
-	if err != nil {
-		return nil, err
-	}
-
-	jkBmsBtLog.Print("Received cell data")
-
-	return data, nil
 }
 
 // requestCellData asks the BMS for the cell data record.
@@ -328,12 +299,9 @@ func (conn *jkBmsBtConn) stream(ctx context.Context, emit func([]metrics.Metric)
 }
 
 // streamCellData sends every cell data record that arrives, with the device info in front, to emit.
-// A record that arrives less than the interval after the one that was sent last is skipped. It returns
-// the error of receive, which is a timeout when the BMS stays silent for the cell data timeout, so
-// that the caller connects again.
+// It returns the error of receive, which is a timeout when the BMS stays silent for the cell data
+// timeout, so that the caller connects again.
 func (conn *jkBmsBtConn) streamCellData(ctx context.Context, info []metrics.Metric, emit func([]metrics.Metric)) error {
-
-	var last time.Time
 
 	for {
 
@@ -342,12 +310,6 @@ func (conn *jkBmsBtConn) streamCellData(ctx context.Context, info []metrics.Metr
 		if err != nil {
 			return err
 		}
-
-		if time.Since(last) < conn.conf.Interval {
-			continue
-		}
-
-		last = time.Now()
 
 		emit(slices.Concat(info, cells))
 	}
@@ -434,16 +396,6 @@ func (conn *jkBmsBtConn) handle(value []byte) {
 
 	// The records are not logged, a stream receives one every second or so.
 	conn.handler.Push(value)
-}
-
-// jkBmsBtStreamError is nil when the stream ended because ctx is done, which is how a stream is stopped.
-func jkBmsBtStreamError(ctx context.Context, err error) error {
-
-	if ctx.Err() != nil {
-		return nil
-	}
-
-	return err
 }
 
 // jkBmsBtResolveConf validates the configuration and sets the default for every timeout and

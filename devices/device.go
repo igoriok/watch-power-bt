@@ -3,20 +3,21 @@ package devices
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"watch-power-bt/conf"
 	"watch-power-bt/metrics"
 )
 
-// Device is a device that can be read.
+// Device is a device that can be read. A stream of it is started with Stream, which reads it every
+// interval. A device that keeps something open between its reads, like a connection, also has a
+// Close method, which Stream calls at the end.
 type Device interface {
-	// Read reads the device once and returns its metrics.
-	Read() ([]metrics.Metric, error)
+	// Read returns the current metrics of the device. It stops when ctx is done.
+	Read(ctx context.Context) ([]metrics.Metric, error)
 
-	// Stream sends the metrics of the device to emit every time it has new ones, at most once per
-	// the interval of its configuration. It returns nil when ctx is done and the error when the stream
-	// fails, in which case the caller starts it again.
-	Stream(ctx context.Context, emit func([]metrics.Metric)) error
+	// Interval is how often a stream reads the device.
+	Interval() time.Duration
 }
 
 // New creates the device that the configuration is of.

@@ -260,7 +260,7 @@ func TestSolarmanDeviceRead(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	read, err := device.Read()
+	read, err := device.Read(context.Background())
 
 	if err != nil {
 		t.Fatal(err)
@@ -327,7 +327,7 @@ func TestSolarmanDeviceReadMisbehavingLogger(t *testing.T) {
 
 		device, _ := NewSolarmanDevice(logger.config())
 
-		read, err := device.Read()
+		read, err := device.Read(context.Background())
 
 		if err != nil {
 			t.Fatal(err)
@@ -357,7 +357,7 @@ func TestSolarmanDeviceReadMisbehavingLogger(t *testing.T) {
 
 		device, _ := NewSolarmanDevice(logger.config())
 
-		read, err := device.Read()
+		read, err := device.Read(context.Background())
 
 		if err != nil {
 			t.Fatal(err)
@@ -375,7 +375,7 @@ func TestSolarmanDeviceReadMisbehavingLogger(t *testing.T) {
 
 		device, _ := NewSolarmanDevice(logger.config())
 
-		_, err := device.Read()
+		_, err := device.Read(context.Background())
 
 		var modbusErr *proto.ModbusError
 
@@ -396,7 +396,7 @@ func TestSolarmanDeviceReadMisbehavingLogger(t *testing.T) {
 
 		started := time.Now()
 
-		_, err := device.Read()
+		_, err := device.Read(context.Background())
 
 		var netErr net.Error
 
@@ -418,7 +418,7 @@ func TestSolarmanDeviceReadMisbehavingLogger(t *testing.T) {
 
 		device, _ := NewSolarmanDevice(cfg)
 
-		if _, err := device.Read(); err == nil || !strings.Contains(err.Error(), "connect to") {
+		if _, err := device.Read(context.Background()); err == nil || !strings.Contains(err.Error(), "connect to") {
 			t.Errorf("got error %v, want one about the connection", err)
 		}
 	})
@@ -441,7 +441,7 @@ func TestSolarmanDeviceStream(t *testing.T) {
 
 		var emitted [][]metrics.Metric
 
-		err = device.Stream(ctx, func(metrics []metrics.Metric) {
+		err = Stream(ctx, device, func(metrics []metrics.Metric) {
 
 			emitted = append(emitted, metrics)
 
@@ -499,6 +499,44 @@ func TestSolarmanDeviceStream(t *testing.T) {
 		}
 	})
 
+	t.Run("a kept connection that fails is opened again by the next read and closed with the device", func(t *testing.T) {
+
+		logger := newFakeLogger(t)
+
+		cfg := logger.config()
+		cfg.KeepOpen = true
+
+		device, _ := NewSolarmanDevice(cfg)
+		s := device.(*solarmanDevice)
+
+		if _, err := device.Read(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+
+		// The logger drops the connection, the read on it fails.
+		_ = s.conn.conn.Close()
+
+		if _, err := device.Read(context.Background()); err == nil {
+			t.Fatal("a read on a closed connection must fail")
+		}
+
+		if s.conn != nil {
+			t.Error("the connection that failed is still kept")
+		}
+
+		if _, err := device.Read(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+
+		if got := logger.accepts.Load(); got != 2 {
+			t.Errorf("got %d connections, want 2", got)
+		}
+
+		if err := s.Close(); err != nil || s.conn != nil {
+			t.Errorf("close: %v, connection %v", err, s.conn)
+		}
+	})
+
 	t.Run("a connection that fails ends the stream with the error", func(t *testing.T) {
 
 		logger := newFakeLogger(t)
@@ -509,7 +547,7 @@ func TestSolarmanDeviceStream(t *testing.T) {
 
 		device, _ := NewSolarmanDevice(cfg)
 
-		err := device.Stream(context.Background(), func([]metrics.Metric) {
+		err := Stream(context.Background(), device, func([]metrics.Metric) {
 			t.Error("nothing was read")
 		})
 
@@ -537,7 +575,7 @@ func TestSolarmanDeviceStream(t *testing.T) {
 			done := make(chan error, 1)
 
 			go func() {
-				done <- device.Stream(ctx, func([]metrics.Metric) {})
+				done <- Stream(ctx, device, func([]metrics.Metric) {})
 			}()
 
 			// Wait until the request has been sent, so that the stream is waiting for the answer.
@@ -735,7 +773,7 @@ func TestSolarmanModels(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		read, err := device.Read()
+		read, err := device.Read(context.Background())
 
 		if err != nil {
 			t.Fatal(err)
@@ -912,7 +950,7 @@ func TestSolarmanOptionalBlock(t *testing.T) {
 
 		device, _ := NewSolarmanDevice(logger.config())
 
-		read, err := device.Read()
+		read, err := device.Read(context.Background())
 
 		if err != nil {
 			t.Fatal(err)
@@ -938,7 +976,7 @@ func TestSolarmanOptionalBlock(t *testing.T) {
 
 		device, _ := NewSolarmanDevice(logger.config())
 
-		read, err := device.Read()
+		read, err := device.Read(context.Background())
 
 		if err != nil {
 			t.Fatal(err)
@@ -970,13 +1008,13 @@ func TestSolarmanOptionalBlock(t *testing.T) {
 
 		device, _ := NewSolarmanDevice(logger.config())
 
-		if _, err := device.Read(); err != nil {
+		if _, err := device.Read(context.Background()); err != nil {
 			t.Fatal(err)
 		}
 
 		first := logger.requests.Load()
 
-		if _, err := device.Read(); err != nil {
+		if _, err := device.Read(context.Background()); err != nil {
 			t.Fatal(err)
 		}
 
@@ -993,7 +1031,7 @@ func TestSolarmanOptionalBlock(t *testing.T) {
 
 		device, _ := NewSolarmanDevice(logger.config())
 
-		_, err := device.Read()
+		_, err := device.Read(context.Background())
 
 		var modbusErr *proto.ModbusError
 
@@ -1022,7 +1060,7 @@ func TestSolarmanLogsTheRead(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := device.Read(); err != nil {
+	if _, err := device.Read(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1067,7 +1105,7 @@ func TestSolarmanMaxRegisters(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	read, err := device.Read()
+	read, err := device.Read(context.Background())
 
 	if err != nil {
 		t.Fatal(err)

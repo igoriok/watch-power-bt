@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -21,7 +22,7 @@ func TestPrintDevices(t *testing.T) {
 			{Def: metrics.NewCounter("cycle_count", "Number of cycles", "%d"), Value: uint32(7)},
 		}
 
-		err := printDevices(&out, []namedDevice{
+		err := printDevices(context.Background(), &out, []namedDevice{
 			{name: "bms", device: fakeDevice{metrics: bms}},
 			{name: "inv", device: fakeDevice{metrics: []metrics.Metric{
 				{Def: metrics.NewGauge("ac_input_voltage", "AC input voltage in V", "%.1f"), Value: float32(230.1)},
@@ -47,7 +48,7 @@ func TestPrintDevices(t *testing.T) {
 
 		var out bytes.Buffer
 
-		err := printDevices(&out, []namedDevice{
+		err := printDevices(context.Background(), &out, []namedDevice{
 			{name: "bms", device: fakeDevice{err: errors.New("not found")}},
 			{name: "inv", device: fakeDevice{metrics: []metrics.Metric{{Def: metrics.NewString("mode", "Work mode"), Value: "L"}}}},
 		})

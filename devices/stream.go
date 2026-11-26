@@ -7,9 +7,36 @@ import (
 	"watch-power-bt/metrics"
 )
 
-// Poll streams a device that cannot push its metrics: it calls read at once and then every interval
-// and sends what it returned to emit. It returns nil when ctx is done and the error of a read that failed.
-func Poll(ctx context.Context, read func() ([]metrics.Metric, error), interval time.Duration, emit func([]metrics.Metric)) error {
+// closer is a device that holds on to something between its reads, like an open connection,
+// which is released when its stream ends.
+type closer interface {
+	Close() error
+}
+
+// Stream reads the device every its interval and sends the metrics to emit, until ctx is done or a read
+// fails. What the device keeps open between the reads is closed at the end. It returns nil when ctx is
+// done, which is how a stream is stopped, and the error when the stream fails, in which case the caller
+// starts it again.
+func Stream(ctx context.Context, d Device, emit func([]metrics.Metric)) error {
+
+	if c, ok := d.(closer); ok {
+		defer c.Close()
+	}
+
+	err := Poll(ctx, d.Read, d.Interval(), emit)
+
+	// A stream that ended because of the context is not a failure.
+	if ctx.Err() != nil {
+		return nil
+	}
+
+	return err
+}
+
+// Poll calls read at once and then every interval, counted from the start of the previous read, and sends
+// what it returned to emit. A read that takes longer than the interval is followed by the next one at once.
+// It returns when ctx is done or with the error of a read that failed.
+func Poll(ctx context.Context, read func(context.Context) ([]metrics.Metric, error), interval time.Duration, emit func([]metrics.Metric)) error {
 
 	timer := time.NewTimer(0)
 	defer timer.Stop()
@@ -17,21 +44,18 @@ func Poll(ctx context.Context, read func() ([]metrics.Metric, error), interval t
 	for {
 		select {
 		case <-ctx.Done():
-			return nil
+			return ctx.Err()
 		case <-timer.C:
 		}
 
 		// select picks at random when both are ready, a context that is done must not cause another read.
-		if ctx.Err() != nil {
-			return nil
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 
-		metrics, err := read()
+		started := time.Now()
 
-		// The read may have ended because of the context, which is not a failure.
-		if ctx.Err() != nil {
-			return nil
-		}
+		metrics, err := read(ctx)
 
 		if err != nil {
 			return err
@@ -39,6 +63,6 @@ func Poll(ctx context.Context, read func() ([]metrics.Metric, error), interval t
 
 		emit(metrics)
 
-		timer.Reset(interval)
+		timer.Reset(max(0, interval-time.Since(started)))
 	}
 }

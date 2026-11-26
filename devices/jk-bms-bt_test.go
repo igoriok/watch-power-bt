@@ -191,10 +191,10 @@ func TestJkBmsBtConnStreamCellData(t *testing.T) {
 	info := []metrics.Metric{{Def: metrics.NewString("device_model", "Model of the BMS"), Value: "JK-BMS"}}
 
 	// newConn has the records waiting. The stream ends when they are used up, after the cell data timeout.
-	newConn := func(interval time.Duration, records ...[]byte) *jkBmsBtConn {
+	newConn := func(records ...[]byte) *jkBmsBtConn {
 
 		conn := &jkBmsBtConn{
-			conf:    conf.JkBmsBtConf{CellDataTimeout: 20 * time.Millisecond, Interval: interval},
+			conf:    conf.JkBmsBtConf{CellDataTimeout: 20 * time.Millisecond},
 			handler: proto.NewJkBmsBtBinaryHandler(layout),
 			values:  make(chan []byte, len(records)),
 		}
@@ -219,7 +219,7 @@ func TestJkBmsBtConnStreamCellData(t *testing.T) {
 
 	t.Run("sends every record with the device info in front", func(t *testing.T) {
 
-		conn := newConn(0, jkBmsBtCellRecord(1), jkBmsBtCellRecord(2), jkBmsBtCellRecord(3))
+		conn := newConn(jkBmsBtCellRecord(1), jkBmsBtCellRecord(2), jkBmsBtCellRecord(3))
 
 		var emitted [][]metrics.Metric
 
@@ -242,26 +242,11 @@ func TestJkBmsBtConnStreamCellData(t *testing.T) {
 		}
 	})
 
-	t.Run("skips the records that come within the interval", func(t *testing.T) {
-
-		conn := newConn(time.Hour, jkBmsBtCellRecord(1), jkBmsBtCellRecord(2), jkBmsBtCellRecord(3))
-
-		var emitted [][]metrics.Metric
-
-		_ = conn.streamCellData(context.Background(), info, func(metrics []metrics.Metric) {
-			emitted = append(emitted, metrics)
-		})
-
-		if got := counters(emitted); len(got) != 1 || got[0] != uint8(1) {
-			t.Errorf("got the record counters %v, want only the first record", got)
-		}
-	})
-
 	t.Run("a record that is split over notifications is sent once it is complete", func(t *testing.T) {
 
 		record := jkBmsBtCellRecord(7)
 
-		conn := newConn(0, record[:20], record[20:])
+		conn := newConn(record[:20], record[20:])
 
 		var emitted [][]metrics.Metric
 
@@ -279,7 +264,7 @@ func TestJkBmsBtConnStreamCellData(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 
-		conn := newConn(0)
+		conn := newConn()
 
 		err := conn.streamCellData(ctx, info, func([]metrics.Metric) {
 			t.Error("nothing must be sent")
@@ -289,22 +274,6 @@ func TestJkBmsBtConnStreamCellData(t *testing.T) {
 			t.Errorf("got error %v, want %v", err, context.Canceled)
 		}
 	})
-}
-
-func TestJkBmsBtStreamError(t *testing.T) {
-
-	failed := errors.New("connection lost")
-
-	if err := jkBmsBtStreamError(context.Background(), failed); !errors.Is(err, failed) {
-		t.Errorf("got error %v, want %v", err, failed)
-	}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-
-	if err := jkBmsBtStreamError(ctx, failed); err != nil {
-		t.Errorf("got error %v, a stream that is stopped has none", err)
-	}
 }
 
 func TestJkBmsBtConnReceive(t *testing.T) {

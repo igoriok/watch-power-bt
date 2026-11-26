@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
+
 	"watch-power-bt/conf"
 	"watch-power-bt/io"
 	"watch-power-bt/metrics"
@@ -98,8 +100,13 @@ type invertorBtDevice struct {
 	interval time.Duration
 }
 
-// invertorBtDefaultInterval is how often a stream reads the inverter when conf.InverterBtConf does not say.
-const invertorBtDefaultInterval = 10 * time.Second
+const (
+	// invertorBtDefaultInterval is how often a stream reads the inverter when conf.InverterBtConf does not say.
+	invertorBtDefaultInterval = 10 * time.Second
+
+	// invertorBtDiscoveryTimeout is how long to look for an inverter that the Bluetooth stack does not know yet.
+	invertorBtDiscoveryTimeout = 30 * time.Second
+)
 
 // NewInvertorBtDevice creates the inverter device.
 func NewInvertorBtDevice(cfg conf.InverterBtConf) (Device, error) {
@@ -118,15 +125,16 @@ func NewInvertorBtDevice(cfg conf.InverterBtConf) (Device, error) {
 	}, nil
 }
 
-// Stream reads the inverter every interval and sends what it read to emit, until ctx is done. The inverter
-// cannot push its values, so every read connects, reads the characteristics and disconnects.
-func (bt *invertorBtDevice) Stream(ctx context.Context, emit func([]metrics.Metric)) error {
-	return Poll(ctx, bt.Read, bt.interval, emit)
+// Interval is how often a stream reads the inverter. It cannot push its values, so a stream polls it.
+func (bt *invertorBtDevice) Interval() time.Duration {
+	return bt.interval
 }
 
-func (bt *invertorBtDevice) Read() ([]metrics.Metric, error) {
+// Read connects, reads the characteristics and disconnects. ctx stops the wait for the Bluetooth stack
+// and the discovery, a D-Bus call that has started ends on its own.
+func (bt *invertorBtDevice) Read(ctx context.Context) ([]metrics.Metric, error) {
 
-	chars, err := getCharacteristics(bt.addr, []string{CHAR_0X2A01, CHAR_0X2A02, CHAR_0X2A03, CHAR_0X2A04, CHAR_0X2A05, CHAR_0X2A06, CHAR_0X2A07, CHAR_0X2A08, CHAR_0X2A09, CHAR_0X2A0B})
+	chars, err := getCharacteristics(ctx, bt.addr, []string{CHAR_0X2A01, CHAR_0X2A02, CHAR_0X2A03, CHAR_0X2A04, CHAR_0X2A05, CHAR_0X2A06, CHAR_0X2A07, CHAR_0X2A08, CHAR_0X2A09, CHAR_0X2A0B})
 
 	if err != nil {
 		return nil, err
@@ -143,16 +151,16 @@ func (bt *invertorBtDevice) Read() ([]metrics.Metric, error) {
 	return metrics, nil
 }
 
-func getCharacteristics(addr string, uuids []string) (map[string][]byte, error) {
+func getCharacteristics(ctx context.Context, addr string, uuids []string) (map[string][]byte, error) {
 
 	// Only one device at a time is found and connected, the Bluetooth stack does not discover twice.
-	unlock, err := lockSetup(context.Background())
+	unlock, err := lockSetup(ctx)
 
 	if err != nil {
 		return nil, err
 	}
 
-	dev, err := connectDevice(addr)
+	dev, err := connectDevice(ctx, addr)
 
 	unlock()
 
@@ -194,9 +202,9 @@ func getCharacteristics(addr string, uuids []string) (map[string][]byte, error) 
 	return values, nil
 }
 
-func connectDevice(addr string) (*device.Device1, error) {
+func connectDevice(ctx context.Context, addr string) (*device.Device1, error) {
 
-	dev, err := findDervice(addr)
+	dev, err := findDevice(ctx, addr)
 
 	if err != nil {
 		return nil, err
@@ -211,7 +219,7 @@ func connectDevice(addr string) (*device.Device1, error) {
 		err = pairDevice(dev)
 
 		if err != nil {
-			return dev, err
+			return nil, fmt.Errorf("pair with %s: %w", addr, err)
 		}
 	}
 
@@ -220,7 +228,7 @@ func connectDevice(addr string) (*device.Device1, error) {
 	err = dev.Connect()
 
 	if err != nil {
-		return dev, nil
+		return nil, fmt.Errorf("connect to %s: %w", addr, err)
 	}
 
 	btLog.Print("Connected!")
@@ -228,7 +236,9 @@ func connectDevice(addr string) (*device.Device1, error) {
 	return dev, nil
 }
 
-func findDervice(addr string) (*device.Device1, error) {
+// findDevice returns the inverter with the address. When the Bluetooth stack does not know it yet, it
+// discovers until the inverter is seen, invertorBtDiscoveryTimeout passes or ctx is done.
+func findDevice(ctx context.Context, addr string) (*device.Device1, error) {
 
 	a, err := adapter.GetDefaultAdapter()
 
@@ -236,46 +246,64 @@ func findDervice(addr string) (*device.Device1, error) {
 		return nil, err
 	}
 
-	//a.SetPairable(false)
-	//a.SetDiscoverable(false)
-	//a.SetPowered(true)
-
 	dev, _ := a.GetDeviceByAddress(addr)
 
 	if dev != nil {
 		return dev, nil
 	}
 
+	// Listen before the discovery starts, so that no device is missed.
+	ch, cancel, err := a.OnDeviceDiscovered()
+
+	if err != nil {
+		return nil, fmt.Errorf("watch the discovery: %w", err)
+	}
+
+	defer cancel()
+
 	btLog.Print("Discovering...")
 
 	err = a.StartDiscovery()
 
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("start the discovery: %w", err)
 	}
 
 	defer a.StopDiscovery()
 
-	ch, cancel, _ := a.OnDeviceDiscovered()
-	defer cancel()
+	timeout := time.NewTimer(invertorBtDiscoveryTimeout)
+	defer timeout.Stop()
 
-	for e := range ch {
+	for {
+		select {
 
-		if e.Type == adapter.DeviceRemoved {
-			continue
-		}
+		case e, ok := <-ch:
 
-		dev, _ := device.NewDevice1(e.Path)
+			if !ok {
+				return nil, fmt.Errorf("discovery stopped before device %s was found", addr)
+			}
 
-		if dev.Properties.Address == addr {
+			if e.Type == adapter.DeviceRemoved {
+				continue
+			}
+
+			dev, err := device.NewDevice1(e.Path)
+
+			if err != nil || dev == nil || !strings.EqualFold(dev.Properties.Address, addr) {
+				continue
+			}
 
 			btLog.Print("Found!")
 
 			return dev, nil
+
+		case <-timeout.C:
+			return nil, fmt.Errorf("device %s not found", addr)
+
+		case <-ctx.Done():
+			return nil, ctx.Err()
 		}
 	}
-
-	return nil, nil
 }
 
 func pairDevice(dev *device.Device1) error {

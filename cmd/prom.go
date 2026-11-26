@@ -82,7 +82,9 @@ func runProm(cmd *cobra.Command, args []string) error {
 
 		go func() {
 			defer streams.Done()
-			values.Run(ctx, d.name, d.device.Stream)
+			values.Run(ctx, d.name, func(ctx context.Context, emit func([]metrics.Metric)) error {
+				return devices.Stream(ctx, d.device, emit)
+			})
 		}()
 	}
 

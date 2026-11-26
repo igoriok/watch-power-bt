@@ -1,11 +1,14 @@
 package cmd
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 	"watch-power-bt/conf"
 	"watch-power-bt/devices"
 	"watch-power-bt/metrics"
@@ -74,18 +77,27 @@ func runPrint(cmd *cobra.Command, args []string) error {
 		devs = append(devs, namedDevice{name: name, device: device})
 	}
 
-	return printDevices(os.Stdout, devs)
+	// Ctrl-C stops the read that is going on, like a discovery that does not find the device.
+	ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	return printDevices(ctx, os.Stdout, devs)
 }
 
 // printDevices reads the devices one after another and prints their values. A device that cannot be
-// read does not stop the others, its error is returned at the end.
-func printDevices(writer io.Writer, devs []namedDevice) error {
+// read does not stop the others, its error is returned at the end. When ctx is done, it stops.
+func printDevices(ctx context.Context, writer io.Writer, devs []namedDevice) error {
 
 	var errs []error
 
 	for _, d := range devs {
 
-		data, err := d.device.Read()
+		if ctx.Err() != nil {
+			errs = append(errs, ctx.Err())
+			break
+		}
+
+		data, err := readOnce(ctx, d.device)
 
 		if err != nil {
 			errs = append(errs, fmt.Errorf("read %q: %w", d.name, err))
@@ -100,6 +112,17 @@ func printDevices(writer io.Writer, devs []namedDevice) error {
 	}
 
 	return errors.Join(errs...)
+}
+
+// readOnce reads the device and releases what it keeps open between reads, like the connection of a
+// Solarman data logger with keep_open.
+func readOnce(ctx context.Context, device devices.Device) ([]metrics.Metric, error) {
+
+	if c, ok := device.(interface{ Close() error }); ok {
+		defer c.Close()
+	}
+
+	return device.Read(ctx)
 }
 
 // prefixNames returns the metrics with the name of the device in front of every name.
