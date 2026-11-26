@@ -89,6 +89,58 @@ devices:
 	}
 }
 
+func TestSolarmanConfUnmarshal(t *testing.T) {
+
+	const solarmanConfig = `
+devices:
+  inverter:
+    type: solarman
+    address: 192.168.1.24
+    serial: 2612749371
+    port: 8898
+    slave_id: 2
+    model: deye-sg02lp1
+    max_registers: 16
+    timeout: 5s
+    interval: 30s
+    keep_open: true
+  minimal:
+    type: solarman
+    address: logger.local
+    serial: 123456789
+`
+
+	var got RootConf
+
+	if err := yaml.Unmarshal([]byte(solarmanConfig), &got); err != nil {
+		t.Fatal(err)
+	}
+
+	want := DevicesConf{
+		"inverter": SolarmanConf{
+			Address:      "192.168.1.24",
+			Serial:       2612749371,
+			Port:         8898,
+			SlaveID:      2,
+			Model:        "deye-sg02lp1",
+			MaxRegisters: 16,
+			Timeout:      5 * time.Second,
+			Interval:     30 * time.Second,
+			KeepOpen:     true,
+		},
+		// What is not set stays zero, the device applies its defaults.
+		"minimal": SolarmanConf{Address: "logger.local", Serial: 123456789},
+	}
+
+	if !reflect.DeepEqual(got.Devices, want) {
+		t.Errorf("got %+v, want %+v", got.Devices, want)
+	}
+
+	if got.Devices["minimal"].DeviceType() != DeviceTypeSolarman {
+		t.Errorf("got the type %q", got.Devices["minimal"].DeviceType())
+	}
+}
+
 func TestDeviceIntervalUnmarshal(t *testing.T) {
 
 	const intervalConfig = `

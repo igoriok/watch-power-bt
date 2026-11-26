@@ -123,6 +123,22 @@ func TestNewPromDevices(t *testing.T) {
 		}
 	})
 
+	t.Run("a Solarman inverter", func(t *testing.T) {
+
+		devs, err := newPromDevices(conf.DevicesConf{
+			"deye": conf.SolarmanConf{Address: "192.168.1.24", Serial: 123456789, Model: "deye-sg03lp1"},
+		})
+
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// The type is the prefix of its metrics, like solarman_battery_percent.
+		if len(devs) != 1 || devs[0].kind != "solarman" {
+			t.Errorf("got %+v", devs)
+		}
+	})
+
 	t.Run("the names can be any text", func(t *testing.T) {
 
 		_, err := newPromDevices(conf.DevicesConf{

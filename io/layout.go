@@ -70,6 +70,26 @@ var (
 	})
 )
 
+// The readers of the numbers of Modbus registers, which are big-endian.
+var (
+	UInt16BE = value(func(raw []byte) interface{} { return binary.BigEndian.Uint16(raw) })
+	Int16BE  = value(func(raw []byte) interface{} { return int16(binary.BigEndian.Uint16(raw)) })
+)
+
+// UInt16BEDiv converts a big-endian uint16 to a float32 and divides it by divisor.
+func UInt16BEDiv(divisor float32) SegmentReader {
+	return value(func(raw []byte) interface{} {
+		return float32(binary.BigEndian.Uint16(raw)) / divisor
+	})
+}
+
+// Int16BEDiv converts a big-endian int16 to a float32 and divides it by divisor.
+func Int16BEDiv(divisor float32) SegmentReader {
+	return value(func(raw []byte) interface{} {
+		return float32(int16(binary.BigEndian.Uint16(raw))) / divisor
+	})
+}
+
 // Int16Div converts an int16 to a float32 and divides it by divisor.
 func Int16Div(divisor float32) SegmentReader {
 	return value(func(raw []byte) interface{} {

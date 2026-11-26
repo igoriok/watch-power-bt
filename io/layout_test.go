@@ -54,6 +54,10 @@ func TestReaders(t *testing.T) {
 		{"UInt16Div", UInt16Div(100), []byte{0x28, 0x14}, float32(51.6)},
 		{"UInt32Div", UInt32Div(1000), []byte{0xe8, 0x03, 0, 0}, float32(1)},
 		{"Int32Div", Int32Div(1000), []byte{0x30, 0xf8, 0xff, 0xff}, float32(-2)},
+		{"UInt16BE", UInt16BE, []byte{0x12, 0x34}, uint16(0x1234)},
+		{"Int16BE", Int16BE, []byte{0xff, 0xfb}, int16(-5)},
+		{"UInt16BEDiv", UInt16BEDiv(10), []byte{0x09, 0x78}, float32(242.4)},
+		{"Int16BEDiv", Int16BEDiv(100), []byte{0xff, 0x9c}, float32(-1)},
 	}
 
 	for _, tt := range tests {

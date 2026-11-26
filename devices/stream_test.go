@@ -9,15 +9,6 @@ import (
 	"watch-power-bt/metric"
 )
 
-// readerDevice is a device whose reads are the given function.
-type readerDevice struct {
-	read func() ([]metric.Metric, error)
-}
-
-func (r readerDevice) Read() ([]metric.Metric, error) { return r.read() }
-
-func (r readerDevice) Stream(context.Context, func([]metric.Metric)) error { return nil }
-
 func TestPoll(t *testing.T) {
 
 	t.Run("reads at once and then every interval until the context is done", func(t *testing.T) {
@@ -27,14 +18,14 @@ func TestPoll(t *testing.T) {
 
 		reads := 0
 
-		device := readerDevice{read: func() ([]metric.Metric, error) {
+		read := func() ([]metric.Metric, error) {
 			reads++
 			return []metric.Metric{{Def: metric.NewCounter("reads", "Number of reads", "%d"), Value: reads}}, nil
-		}}
+		}
 
 		var emitted []interface{}
 
-		err := Poll(ctx, device, time.Millisecond, func(metrics []metric.Metric) {
+		err := Poll(ctx, read, time.Millisecond, func(metrics []metric.Metric) {
 
 			emitted = append(emitted, metrics[0].Value)
 
@@ -56,9 +47,9 @@ func TestPoll(t *testing.T) {
 
 		failed := errors.New("not found")
 
-		device := readerDevice{read: func() ([]metric.Metric, error) { return nil, failed }}
+		read := func() ([]metric.Metric, error) { return nil, failed }
 
-		err := Poll(context.Background(), device, time.Millisecond, func([]metric.Metric) {
+		err := Poll(context.Background(), read, time.Millisecond, func([]metric.Metric) {
 			t.Error("nothing was read, nothing must be sent")
 		})
 
@@ -72,12 +63,12 @@ func TestPoll(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 
-		device := readerDevice{read: func() ([]metric.Metric, error) {
+		read := func() ([]metric.Metric, error) {
 			t.Error("the device must not be read")
 			return nil, nil
-		}}
+		}
 
-		if err := Poll(ctx, device, time.Millisecond, func([]metric.Metric) {}); err != nil {
+		if err := Poll(ctx, read, time.Millisecond, func([]metric.Metric) {}); err != nil {
 			t.Error(err)
 		}
 	})
@@ -86,12 +77,12 @@ func TestPoll(t *testing.T) {
 
 		ctx, cancel := context.WithCancel(context.Background())
 
-		device := readerDevice{read: func() ([]metric.Metric, error) {
+		read := func() ([]metric.Metric, error) {
 			cancel()
 			return nil, context.Canceled
-		}}
+		}
 
-		if err := Poll(ctx, device, time.Millisecond, func([]metric.Metric) {
+		if err := Poll(ctx, read, time.Millisecond, func([]metric.Metric) {
 			t.Error("nothing must be sent")
 		}); err != nil {
 			t.Error(err)

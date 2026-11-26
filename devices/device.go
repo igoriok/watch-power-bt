@@ -27,6 +27,8 @@ func New(cfg conf.DeviceConf) (Device, error) {
 		return NewInvertorBtDevice(c)
 	case conf.JkBmsBtConf:
 		return NewJkBmsBtDevice(c)
+	case conf.SolarmanConf:
+		return NewSolarmanDevice(c)
 	case nil:
 		return nil, fmt.Errorf("no device configuration")
 	default:

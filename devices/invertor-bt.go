@@ -121,7 +121,7 @@ func NewInvertorBtDevice(cfg conf.InverterBtConf) (Device, error) {
 // Stream reads the inverter every interval and sends what it read to emit, until ctx is done. The inverter
 // cannot push its values, so every read connects, reads the characteristics and disconnects.
 func (bt *invertorBtDevice) Stream(ctx context.Context, emit func([]metric.Metric)) error {
-	return Poll(ctx, bt, bt.interval, emit)
+	return Poll(ctx, bt.Read, bt.interval, emit)
 }
 
 func (bt *invertorBtDevice) Read() ([]metric.Metric, error) {
