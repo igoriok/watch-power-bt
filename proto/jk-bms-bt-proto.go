@@ -95,6 +95,8 @@ var jkInfoLayout = io.Layout{
 // The metrics that the cell data records of both layouts have, only at different offsets.
 var (
 	jkRecordCounter    = metrics.NewGauge("record_counter", "Counter of the cell data records, wraps around at 255", "%d")
+	jkCellVoltage      = metrics.NewGauge("cell_voltage", "Voltage of the cell", "%.3f V")
+	jkCellResistance   = metrics.NewGauge("cell_resistance", "Wire resistance of the cell", "%.3f Ω")
 	jkAverageCellVolt  = metrics.NewGauge("average_cell_voltage", "Average voltage of the cells", "%.3f V")
 	jkDeltaCellVolt    = metrics.NewGauge("delta_cell_voltage", "Difference between the highest and the lowest cell voltage", "%.3f V")
 	jkBatteryVoltage   = metrics.NewGauge("battery_voltage", "Voltage of the battery", "%.3f V")
@@ -316,11 +318,11 @@ func jkBmsBtCellSegments(cells, voltageOffset, resistanceOffset int) io.Layout {
 
 		voltage := voltageOffset + i*2
 
+		cell := metrics.Label{Name: "cell", Value: fmt.Sprintf("%02d", i+1)}
+
 		segments = append(segments,
-			io.NewSegment(voltage, 2, jkBmsBtCellVoltage,
-				metrics.NewGauge(fmt.Sprintf("cell_voltage_%02d", i+1), fmt.Sprintf("Voltage of cell %d", i+1), "%.3f V")),
-			io.NewSegment(resistanceOffset+i*2, 2, jkBmsBtCellResistance(voltage),
-				metrics.NewGauge(fmt.Sprintf("cell_resistance_%02d", i+1), fmt.Sprintf("Wire resistance of cell %d", i+1), "%.3f Ω")),
+			io.NewSegment(voltage, 2, jkBmsBtCellVoltage, jkCellVoltage.WithLabels(cell)),
+			io.NewSegment(resistanceOffset+i*2, 2, jkBmsBtCellResistance(voltage), jkCellResistance.WithLabels(cell)),
 		)
 	}
 

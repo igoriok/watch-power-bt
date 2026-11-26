@@ -673,7 +673,8 @@ func TestSolarmanModelsFitTheirBlocks(t *testing.T) {
 
 	for model, blocks := range solarmanModels {
 
-		// A name is used once by the device, not just in its block.
+		// A metric is used once by the device, not just in its block. The metrics of the lines share a name and
+		// differ by their label.
 		names := map[string]bool{}
 
 		for _, block := range blocks {
@@ -690,11 +691,11 @@ func TestSolarmanModelsFitTheirBlocks(t *testing.T) {
 					t.Errorf("%s: the metric at offset %d is not fully described: %+v", model, s.Offset, s.Metric)
 				}
 
-				if names[s.Metric.Name] {
-					t.Errorf("%s: the name %s is used twice", model, s.Metric.Name)
+				if names[s.Metric.Key()] {
+					t.Errorf("%s: the metric %s is used twice", model, s.Metric.Key())
 				}
 
-				names[s.Metric.Name] = true
+				names[s.Metric.Key()] = true
 			}
 
 			// A request asks for at most 125 registers.
@@ -831,7 +832,7 @@ func TestSolarmanModels(t *testing.T) {
 	t.Run("the SG05LP1 reads with the map of the SG03LP1", func(t *testing.T) {
 
 		logger := newFakeLogger(t)
-		logger.registers = map[uint16]uint16{78: 100, 79: 5001, 80: 1, 178: 1500, 193: 5000, 59: 2, 84: 123}
+		logger.registers = map[uint16]uint16{78: 100, 79: 5001, 80: 1, 178: 1500, 193: 5000, 59: 2, 84: 123, 154: 2301, 155: 2302, 156: 2303, 173: 100, 174: 200, 175: 300}
 
 		values := read(t, logger, solarmanModelDeyeSG05LP1)
 
@@ -854,6 +855,19 @@ func TestSolarmanModels(t *testing.T) {
 
 		if got := values["day_load_energy"]; got != float32(12.3) {
 			t.Errorf("day_load_energy: got %v", got)
+		}
+
+		// The lines have the label line, the total has the same name without it.
+		for key, want := range map[string]int16{`inverter_power{line="l1"}`: 100, `inverter_power{line="l2"}`: 200, "inverter_power": 300} {
+			if got := values[key]; got != want {
+				t.Errorf("%s: got %v, want %v", key, got, want)
+			}
+		}
+
+		for name, want := range map[string]float32{`output_voltage{line="l1"}`: 230.1, `output_voltage{line="l2"}`: 230.2, "output_voltage": 230.3} {
+			if got := values[name]; got != want {
+				t.Errorf("%s: got %v, want %v", name, got, want)
+			}
 		}
 
 		if got := values["grid_frequency"]; got != float32(50.01) {

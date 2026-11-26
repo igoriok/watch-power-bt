@@ -57,6 +57,38 @@ jk_bms_bt_up{device="bms"} 1
 		}
 	})
 
+	t.Run("the labels of a metric follow the device", func(t *testing.T) {
+
+		var buf bytes.Buffer
+
+		p := NewPrometheusOutput(&buf)
+
+		cell := metrics.NewGauge("cell_voltage", "Voltage of the cell", "%.3f V")
+
+		p.Add("jk-bms-bt", "bms", []metrics.Metric{
+			{Def: cell.WithLabels(metrics.Label{Name: "cell", Value: "01"}), Value: float32(3.126)},
+			{Def: cell.WithLabels(metrics.Label{Name: "cell", Value: "02"}), Value: float32(3.13)},
+		})
+
+		if err := p.Flush(); err != nil {
+			t.Fatal(err)
+		}
+
+		// One help and type for the metric, a sample for every cell.
+		want := `# HELP jk_bms_bt_cell_voltage Voltage of the cell
+# TYPE jk_bms_bt_cell_voltage gauge
+jk_bms_bt_cell_voltage{device="bms",cell="01"} 3.126
+jk_bms_bt_cell_voltage{device="bms",cell="02"} 3.13
+# HELP jk_bms_bt_up Whether the device could be read
+# TYPE jk_bms_bt_up gauge
+jk_bms_bt_up{device="bms"} 1
+`
+
+		if got := buf.String(); got != want {
+			t.Errorf("got:\n%s\nwant:\n%s", got, want)
+		}
+	})
+
 	t.Run("devices of the same type share the help and the type of a metric", func(t *testing.T) {
 
 		var buf bytes.Buffer

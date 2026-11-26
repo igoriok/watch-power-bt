@@ -1,7 +1,10 @@
 // Package metrics describes the values that the devices report.
 package metrics
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // MetricType is the kind of a metric.
 type MetricType int
@@ -33,6 +36,12 @@ func (t MetricType) String() string {
 	}
 }
 
+// Label tells apart the metrics that have the same name, like the cell of a cell voltage.
+type Label struct {
+	Name  string
+	Value string
+}
+
 // Def describes a metric: what it is called, what it means, its type and how its value is written as text.
 type Def struct {
 	Name        string
@@ -41,6 +50,44 @@ type Def struct {
 
 	// Format is the fmt format of the value, with its unit, like "%.3f V" or "%d %%". An empty format is "%v".
 	Format string
+
+	// Labels tell apart the metrics that share a name, like cell_voltage of every cell. Most metrics have none.
+	Labels []Label
+}
+
+// WithLabels returns the description with the labels. The description it is called on is not changed.
+func (d Def) WithLabels(labels ...Label) Def {
+
+	d.Labels = labels
+
+	return d
+}
+
+// Key identifies the metric: its name, followed by its labels in braces when it has some, like
+// cell_voltage{cell="01"}. Two metrics of a device never have the same key.
+func (d Def) Key() string {
+
+	if len(d.Labels) == 0 {
+		return d.Name
+	}
+
+	var key strings.Builder
+
+	key.WriteString(d.Name)
+	key.WriteByte('{')
+
+	for i, label := range d.Labels {
+
+		if i > 0 {
+			key.WriteByte(',')
+		}
+
+		fmt.Fprintf(&key, "%s=%q", label.Name, label.Value)
+	}
+
+	key.WriteByte('}')
+
+	return key.String()
 }
 
 // NewCounter describes a metric of type Counter.
@@ -85,13 +132,13 @@ func (m Metric) String() string {
 	return fmt.Sprintf(format, m.Value)
 }
 
-// Values returns the values of the metrics by name.
+// Values returns the values of the metrics by key, which is the name for a metric without labels.
 func Values(metrics []Metric) map[string]interface{} {
 
 	values := make(map[string]interface{}, len(metrics))
 
 	for _, m := range metrics {
-		values[m.Name] = m.Value
+		values[m.Key()] = m.Value
 	}
 
 	return values

@@ -37,6 +37,28 @@ func TestRawOutputWrite(t *testing.T) {
 	}
 }
 
+func TestRawOutputWriteLabels(t *testing.T) {
+
+	var buf bytes.Buffer
+
+	cell := metrics.NewGauge("cell_voltage", "Voltage of the cell", "%.3f V")
+
+	err := NewRawOutput(&buf).Write([]metrics.Metric{
+		{Def: cell.WithLabels(metrics.Label{Name: "cell", Value: "02"}), Value: float32(3.2)},
+		{Def: cell.WithLabels(metrics.Label{Name: "cell", Value: "01"}), Value: float32(3.1)},
+	})
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := "cell_voltage{cell=\"01\"}: 3.100 V\ncell_voltage{cell=\"02\"}: 3.200 V\n"
+
+	if got := buf.String(); got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
 func TestRawOutputWriteEmpty(t *testing.T) {
 
 	var buf bytes.Buffer

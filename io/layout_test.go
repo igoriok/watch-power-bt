@@ -27,11 +27,11 @@ func TestLayoutDecode(t *testing.T) {
 	}
 
 	// In the order of the layout, with the description of the segment and without the segment that has no value.
-	if metrics[0].Def != voltage || metrics[0].Value != float32(242.4) {
+	if metrics[0].Name != voltage.Name || metrics[0].Description != voltage.Description || metrics[0].Value != float32(242.4) {
 		t.Errorf("got %+v", metrics[0])
 	}
 
-	if metrics[1].Def != count || metrics[1].Value != uint8(7) {
+	if metrics[1].Name != count.Name || metrics[1].Description != count.Description || metrics[1].Value != uint8(7) {
 		t.Errorf("got %+v", metrics[1])
 	}
 }

@@ -69,6 +69,45 @@ func TestValues(t *testing.T) {
 	}
 }
 
+func TestLabels(t *testing.T) {
+
+	cell := NewGauge("cell_voltage", "Voltage of the cell", "%.3f V")
+
+	first := cell.WithLabels(Label{"cell", "01"})
+	second := cell.WithLabels(Label{"cell", "02"})
+
+	t.Run("the key is the name, with the labels when there are some", func(t *testing.T) {
+
+		if got := cell.Key(); got != "cell_voltage" {
+			t.Errorf("got %q without labels", got)
+		}
+
+		if got, want := first.Key(), `cell_voltage{cell="01"}`; got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+
+		if got, want := cell.WithLabels(Label{"cell", "01"}, Label{"pack", "a"}).Key(), `cell_voltage{cell="01",pack="a"}`; got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	})
+
+	t.Run("the description it is called on is not changed", func(t *testing.T) {
+
+		if len(cell.Labels) != 0 {
+			t.Errorf("got the labels %v", cell.Labels)
+		}
+	})
+
+	t.Run("metrics that share a name have their own value", func(t *testing.T) {
+
+		values := Values([]Metric{{first, float32(3.1)}, {second, float32(3.2)}})
+
+		if len(values) != 2 || values[`cell_voltage{cell="01"}`] != float32(3.1) || values[`cell_voltage{cell="02"}`] != float32(3.2) {
+			t.Errorf("got %v", values)
+		}
+	})
+}
+
 func TestTypeString(t *testing.T) {
 
 	for typ, want := range map[MetricType]string{Counter: "counter", Gauge: "gauge", Bool: "bool", String: "string", 0: "MetricType(0)"} {

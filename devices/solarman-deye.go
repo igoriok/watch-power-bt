@@ -235,24 +235,42 @@ func solarmanDeyeLive(v solarmanDeyeVariant) solarmanBlock {
 		gridPower = solarmanInt16Times(v.gridPowerFactor)
 	}
 
+	// The values of the lines have the label line, l1 or l2. The total of a metric that has one, like the power
+	// of the inverter, has the same name and no label.
+	l1 := metrics.Label{Name: "line", Value: "l1"}
+	l2 := metrics.Label{Name: "line", Value: "l2"}
+
+	var (
+		gridVoltage     = metrics.NewGauge("grid_voltage", "Voltage of the grid on a line", "%.1f V")
+		outputVoltage   = metrics.NewGauge("output_voltage", "Voltage of the output of the inverter, of a line or in total", "%.1f V")
+		inverterCurrent = metrics.NewGauge("inverter_current", "Current of the inverter on a line", "%.2f A")
+		internalCT      = power("internal_ct_power", "Power that the internal CT measures on a line")
+		externalCT      = power("external_ct_power", "Power that the external CT measures, on a line or in total")
+		inverterPower   = power("inverter_power", "Power of the inverter, on a line or in total")
+		loadPower       = power("load_power", "Power of the load, on a line or in total")
+	)
+
 	layout := io.Layout{
-		solarmanRegister(start, 150, io.UInt16BEDiv(10), metrics.NewGauge("grid_voltage_l1", "Voltage of the grid on L1", "%.1f V")),
-		solarmanRegister(start, 151, io.UInt16BEDiv(10), metrics.NewGauge("grid_voltage_l2", "Voltage of the grid on L2", "%.1f V")),
-		solarmanRegister(start, 164, io.Int16BEDiv(100), metrics.NewGauge("inverter_current_l1", "Current of the inverter on L1", "%.2f A")),
-		solarmanRegister(start, 165, io.Int16BEDiv(100), metrics.NewGauge("inverter_current_l2", "Current of the inverter on L2", "%.2f A")),
+		solarmanRegister(start, 150, io.UInt16BEDiv(10), gridVoltage.WithLabels(l1)),
+		solarmanRegister(start, 151, io.UInt16BEDiv(10), gridVoltage.WithLabels(l2)),
+		solarmanRegister(start, 154, io.UInt16BEDiv(10), outputVoltage.WithLabels(l1)),
+		solarmanRegister(start, 155, io.UInt16BEDiv(10), outputVoltage.WithLabels(l2)),
+		solarmanRegister(start, 156, io.UInt16BEDiv(10), outputVoltage),
+		solarmanRegister(start, 164, io.Int16BEDiv(100), inverterCurrent.WithLabels(l1)),
+		solarmanRegister(start, 165, io.Int16BEDiv(100), inverterCurrent.WithLabels(l2)),
 		solarmanRegister(start, 166, io.UInt16BE, metrics.NewGauge("micro_inverter_power", "Power of the micro inverter that is connected to the inverter", "%d W")),
-		solarmanRegister(start, 167, io.Int16BE, power("internal_ct_power_l1", "Power that the internal CT measures on L1")),
-		solarmanRegister(start, 168, io.Int16BE, power("internal_ct_power_l2", "Power that the internal CT measures on L2")),
+		solarmanRegister(start, 167, io.Int16BE, internalCT.WithLabels(l1)),
+		solarmanRegister(start, 168, io.Int16BE, internalCT.WithLabels(l2)),
 		solarmanRegister(start, 169, gridPower, power("grid_power", "Power of the grid")),
-		solarmanRegister(start, 170, io.Int16BE, power("external_ct_power_l1", "Power that the external CT measures on L1")),
-		solarmanRegister(start, 171, io.Int16BE, power("external_ct_power_l2", "Power that the external CT measures on L2")),
-		solarmanRegister(start, 172, io.Int16BE, power("external_ct_power", "Power that the external CT measures")),
-		solarmanRegister(start, 173, io.Int16BE, power("inverter_power_l1", "Power of the inverter on L1")),
-		solarmanRegister(start, 174, io.Int16BE, power("inverter_power_l2", "Power of the inverter on L2")),
-		solarmanRegister(start, 175, io.Int16BE, power("inverter_power", "Power of the inverter")),
-		solarmanRegister(start, 176, io.Int16BE, power("load_power_l1", "Power of the load on L1")),
-		solarmanRegister(start, 177, io.Int16BE, power("load_power_l2", "Power of the load on L2")),
-		solarmanRegister(start, 178, io.Int16BE, power("load_power", "Power of the load")),
+		solarmanRegister(start, 170, io.Int16BE, externalCT.WithLabels(l1)),
+		solarmanRegister(start, 171, io.Int16BE, externalCT.WithLabels(l2)),
+		solarmanRegister(start, 172, io.Int16BE, externalCT),
+		solarmanRegister(start, 173, io.Int16BE, inverterPower.WithLabels(l1)),
+		solarmanRegister(start, 174, io.Int16BE, inverterPower.WithLabels(l2)),
+		solarmanRegister(start, 175, io.Int16BE, inverterPower),
+		solarmanRegister(start, 176, io.Int16BE, loadPower.WithLabels(l1)),
+		solarmanRegister(start, 177, io.Int16BE, loadPower.WithLabels(l2)),
+		solarmanRegister(start, 178, io.Int16BE, loadPower),
 		solarmanRegister(start, 182, solarmanTemperature, metrics.NewGauge("battery_temperature", "Temperature of the battery", "%.1f °C")),
 		solarmanRegister(start, 183, io.UInt16BEDiv(100), metrics.NewGauge("battery_voltage", "Voltage of the battery", "%.2f V")),
 		solarmanRegister(start, 184, io.UInt16BE, metrics.NewGauge("battery_percent", "State of charge of the battery", "%d %%")),

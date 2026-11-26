@@ -207,22 +207,22 @@ func TestJk02_24SDecode(t *testing.T) {
 	data := decodeLayout(jk02_24sLayout, frames[0])
 
 	want := map[string]float64{
-		"cell_voltage_01":       3.374,
-		"cell_voltage_03":       3.322,
-		"cell_voltage_16":       3.359,
-		"cell_resistance_01":    0.155,
-		"cell_resistance_16":    0.173,
-		"average_cell_voltage":  3.356,
-		"delta_cell_voltage":    0.053,
-		"battery_voltage":       53.692,
-		"battery_power":         0,
-		"battery_current":       0,
-		"battery_temperature_1": 28.6,
-		"battery_temperature_2": 27.8,
-		"mos_temperature":       31.6,
-		"capacity_remaining":    199.787,
-		"nominal_capacity":      200,
-		"cycle_capacity":        85.468,
+		`cell_voltage{cell="01"}`:    3.374,
+		`cell_voltage{cell="03"}`:    3.322,
+		`cell_voltage{cell="16"}`:    3.359,
+		`cell_resistance{cell="01"}`: 0.155,
+		`cell_resistance{cell="16"}`: 0.173,
+		"average_cell_voltage":       3.356,
+		"delta_cell_voltage":         0.053,
+		"battery_voltage":            53.692,
+		"battery_power":              0,
+		"battery_current":            0,
+		"battery_temperature_1":      28.6,
+		"battery_temperature_2":      27.8,
+		"mos_temperature":            31.6,
+		"capacity_remaining":         199.787,
+		"nominal_capacity":           200,
+		"cycle_capacity":             85.468,
 	}
 
 	for key, value := range want {
@@ -242,7 +242,7 @@ func TestJk02_24SDecode(t *testing.T) {
 		t.Errorf("uptime: got %v", got)
 	}
 
-	if _, ok := data["cell_voltage_17"]; ok {
+	if _, ok := data[`cell_voltage{cell="17"}`]; ok {
 		t.Error("unused cell 17 must not be reported")
 	}
 
@@ -273,7 +273,7 @@ func TestJk02_32SDecode(t *testing.T) {
 	cells := 0
 
 	for key, value := range data {
-		if len(key) == len("cell_voltage_01") && key[:13] == "cell_voltage_" {
+		if strings.HasPrefix(key, "cell_voltage{") {
 			sum += float64(value.(float32))
 			cells++
 		}
@@ -283,7 +283,7 @@ func TestJk02_32SDecode(t *testing.T) {
 		t.Errorf("got %d cells, want 8", cells)
 	}
 
-	assertFloat32(t, data, "cell_voltage_01", 3.126)
+	assertFloat32(t, data, `cell_voltage{cell="01"}`, 3.126)
 
 	// The pack voltage is measured separately, it must be close to the sum of the cells.
 	if pack := float64(data["battery_voltage"].(float32)); math.Abs(pack-sum) > 0.05 {
@@ -545,7 +545,7 @@ func TestJkBmsBtBinaryHandler(t *testing.T) {
 
 		data := metrics.Values(cells)
 
-		assertFloat32(t, data, "cell_voltage_01", 3.126)
+		assertFloat32(t, data, `cell_voltage{cell="01"}`, 3.126)
 
 		if _, ok := data["balance_current"]; !ok {
 			t.Error("jk02_32 record has a balance current")
@@ -580,11 +580,12 @@ func TestJkBmsBtMetricsAreDescribed(t *testing.T) {
 					t.Errorf("the metric at offset %d is not fully described: %+v", s.Offset, def)
 				}
 
-				if names[def.Name] {
-					t.Errorf("the name %s is used twice", def.Name)
+				// Metrics with the same name, like the cells, differ by their labels.
+				if names[def.Key()] {
+					t.Errorf("the metric %s is used twice", def.Key())
 				}
 
-				names[def.Name] = true
+				names[def.Key()] = true
 			}
 
 			for _, m := range tt.layout.Decode(tt.frame) {
@@ -617,26 +618,26 @@ func TestJkBmsBtMetricText(t *testing.T) {
 	text := map[string]string{}
 
 	for _, m := range jk02_24sLayout.Decode(mustDecodeHex(t, jk02_24sRecordHex)) {
-		text[m.Name] = m.String()
+		text[m.Key()] = m.String()
 	}
 
 	want := map[string]string{
-		"cell_voltage_01":      "3.374 V",
-		"cell_resistance_01":   "0.155 Ω",
-		"battery_voltage":      "53.692 V",
-		"battery_power":        "0.0 W",
-		"battery_current":      "0.000 A",
-		"battery_percent":      "99 %",
-		"battery_health":       "100 %",
-		"mos_temperature":      "31.6 °C",
-		"capacity_remaining":   "199.787 Ah",
-		"cycle_capacity":       "85.468 Ah",
-		"cycle_count":          "0",
-		"uptime":               "1449592 s",
-		"charging_enabled":     "true",
-		"errors":               "",
-		"balancing_action":     "0",
-		"average_cell_voltage": "3.356 V",
+		`cell_voltage{cell="01"}`:    "3.374 V",
+		`cell_resistance{cell="01"}`: "0.155 Ω",
+		"battery_voltage":            "53.692 V",
+		"battery_power":              "0.0 W",
+		"battery_current":            "0.000 A",
+		"battery_percent":            "99 %",
+		"battery_health":             "100 %",
+		"mos_temperature":            "31.6 °C",
+		"capacity_remaining":         "199.787 Ah",
+		"cycle_capacity":             "85.468 Ah",
+		"cycle_count":                "0",
+		"uptime":                     "1449592 s",
+		"charging_enabled":           "true",
+		"errors":                     "",
+		"balancing_action":           "0",
+		"average_cell_voltage":       "3.356 V",
 	}
 
 	for name, value := range want {

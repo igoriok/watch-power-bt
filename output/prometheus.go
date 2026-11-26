@@ -28,6 +28,7 @@ type prometheusFamily struct {
 
 type prometheusSample struct {
 	device string
+	labels []metrics.Label
 	value  string
 }
 
@@ -43,7 +44,7 @@ func NewPrometheusOutput(writer io.Writer) *PrometheusOutput {
 // A String is not a number, so it is not a Prometheus metric and is left out.
 func (p *PrometheusOutput) Add(deviceType, device string, list []metrics.Metric) {
 
-	p.add(deviceType, device, "up", "Whether the device could be read", "gauge", "1")
+	p.add(deviceType, device, "up", "Whether the device could be read", "gauge", "1", nil)
 
 	for _, m := range list {
 
@@ -64,16 +65,16 @@ func (p *PrometheusOutput) Add(deviceType, device string, list []metrics.Metric)
 			continue
 		}
 
-		p.add(deviceType, device, m.Name, m.Description, kind, value)
+		p.add(deviceType, device, m.Name, m.Description, kind, value, m.Labels)
 	}
 }
 
 // AddDown adds the device as not up, for a device that could not be read.
 func (p *PrometheusOutput) AddDown(deviceType, device string) {
-	p.add(deviceType, device, "up", "Whether the device could be read", "gauge", "0")
+	p.add(deviceType, device, "up", "Whether the device could be read", "gauge", "0", nil)
 }
 
-func (p *PrometheusOutput) add(deviceType, device, name, help, kind, value string) {
+func (p *PrometheusOutput) add(deviceType, device, name, help, kind, value string, labels []metrics.Label) {
 
 	full := PrometheusName(deviceType, name)
 
@@ -84,7 +85,7 @@ func (p *PrometheusOutput) add(deviceType, device, name, help, kind, value strin
 		p.families[full] = family
 	}
 
-	family.samples = append(family.samples, prometheusSample{device: device, value: value})
+	family.samples = append(family.samples, prometheusSample{device: device, labels: labels, value: value})
 }
 
 // Flush writes everything that was added, sorted by the name of the metric.
@@ -110,7 +111,7 @@ func (p *PrometheusOutput) Flush() error {
 
 		for _, sample := range family.samples {
 
-			_, err = fmt.Fprintf(p.writer, "%s{device=\"%s\"} %s\n", name, prometheusLabel.Replace(sample.device), sample.value)
+			_, err = fmt.Fprintf(p.writer, "%s{%s} %s\n", name, sample.labelText(), sample.value)
 
 			if err != nil {
 				return err
@@ -119,6 +120,21 @@ func (p *PrometheusOutput) Flush() error {
 	}
 
 	return nil
+}
+
+// labelText is the labels of the sample as they are written between the braces: the device first, then the
+// labels of the metric, like device="bms",cell="01".
+func (s prometheusSample) labelText() string {
+
+	var text strings.Builder
+
+	fmt.Fprintf(&text, "device=\"%s\"", prometheusLabel.Replace(s.device))
+
+	for _, label := range s.labels {
+		fmt.Fprintf(&text, ",%s=\"%s\"", PrometheusName(label.Name), prometheusLabel.Replace(label.Value))
+	}
+
+	return text.String()
 }
 
 // prometheusHelp escapes the text of a help line.
