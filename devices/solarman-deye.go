@@ -19,9 +19,6 @@ type solarmanBlock struct {
 	// management system. When the inverter answers a request for it with an exception, it is skipped.
 	optional bool
 
-	// bms is the block of the battery management system, which the configuration can leave out.
-	bms bool
-
 	layout io.Layout
 }
 
@@ -241,10 +238,13 @@ func solarmanDeyeLive(v solarmanDeyeVariant) solarmanBlock {
 	l2 := metrics.Label{Name: "line", Value: "l2"}
 
 	var (
-		gridVoltage     = metrics.NewGauge("grid_voltage", "Voltage of the grid on a line", "%.1f V")
+		gridVoltage     = metrics.NewGauge("grid_voltage", "Voltage of the grid, on a line or in total", "%.1f V")
 		outputVoltage   = metrics.NewGauge("output_voltage", "Voltage of the output of the inverter, of a line or in total", "%.1f V")
+		loadVoltage     = metrics.NewGauge("load_voltage", "Voltage of the load on a line", "%.1f V")
+		gridCurrent     = metrics.NewGauge("grid_current", "Current of the grid on a line, the sign is the one that the inverter reports", "%.2f A")
+		externalCTCurr  = metrics.NewGauge("external_ct_current", "Current that the external CT measures on a line, the sign is the one that the inverter reports", "%.2f A")
 		inverterCurrent = metrics.NewGauge("inverter_current", "Current of the inverter on a line", "%.2f A")
-		internalCT      = power("internal_ct_power", "Power that the internal CT measures on a line")
+		gridPowerDef    = power("grid_power", "Power of the grid, on a line or in total")
 		externalCT      = power("external_ct_power", "Power that the external CT measures, on a line or in total")
 		inverterPower   = power("inverter_power", "Power of the inverter, on a line or in total")
 		loadPower       = power("load_power", "Power of the load, on a line or in total")
@@ -253,15 +253,22 @@ func solarmanDeyeLive(v solarmanDeyeVariant) solarmanBlock {
 	layout := io.Layout{
 		solarmanRegister(start, 150, io.UInt16BEDiv(10), gridVoltage.WithLabels(l1)),
 		solarmanRegister(start, 151, io.UInt16BEDiv(10), gridVoltage.WithLabels(l2)),
+		solarmanRegister(start, 152, io.UInt16BEDiv(10), gridVoltage),
 		solarmanRegister(start, 154, io.UInt16BEDiv(10), outputVoltage.WithLabels(l1)),
 		solarmanRegister(start, 155, io.UInt16BEDiv(10), outputVoltage.WithLabels(l2)),
 		solarmanRegister(start, 156, io.UInt16BEDiv(10), outputVoltage),
+		solarmanRegister(start, 157, io.UInt16BEDiv(10), loadVoltage.WithLabels(l1)),
+		solarmanRegister(start, 158, io.UInt16BEDiv(10), loadVoltage.WithLabels(l2)),
+		solarmanRegister(start, 160, io.Int16BEDiv(100), gridCurrent.WithLabels(l1)),
+		solarmanRegister(start, 161, io.Int16BEDiv(100), gridCurrent.WithLabels(l2)),
+		solarmanRegister(start, 162, io.Int16BEDiv(100), externalCTCurr.WithLabels(l1)),
+		solarmanRegister(start, 163, io.Int16BEDiv(100), externalCTCurr.WithLabels(l2)),
 		solarmanRegister(start, 164, io.Int16BEDiv(100), inverterCurrent.WithLabels(l1)),
 		solarmanRegister(start, 165, io.Int16BEDiv(100), inverterCurrent.WithLabels(l2)),
 		solarmanRegister(start, 166, io.UInt16BE, metrics.NewGauge("micro_inverter_power", "Power of the micro inverter that is connected to the inverter", "%d W")),
-		solarmanRegister(start, 167, io.Int16BE, internalCT.WithLabels(l1)),
-		solarmanRegister(start, 168, io.Int16BE, internalCT.WithLabels(l2)),
-		solarmanRegister(start, 169, gridPower, power("grid_power", "Power of the grid")),
+		solarmanRegister(start, 167, io.Int16BE, gridPowerDef.WithLabels(l1)),
+		solarmanRegister(start, 168, io.Int16BE, gridPowerDef.WithLabels(l2)),
+		solarmanRegister(start, 169, gridPower, gridPowerDef),
 		solarmanRegister(start, 170, io.Int16BE, externalCT.WithLabels(l1)),
 		solarmanRegister(start, 171, io.Int16BE, externalCT.WithLabels(l2)),
 		solarmanRegister(start, 172, io.Int16BE, externalCT),
@@ -309,7 +316,6 @@ func solarmanDeyeBMS() solarmanBlock {
 		start:    start,
 		count:    319 - start + 1,
 		optional: true,
-		bms:      true,
 		layout: io.Layout{
 			solarmanRegister(start, 312, io.UInt16BEDiv(100), metrics.NewGauge("bms_charge_voltage", "Voltage that the battery management system wants the battery charged with", "%.2f V")),
 			solarmanRegister(start, 313, io.UInt16BEDiv(100), metrics.NewGauge("bms_discharge_voltage", "Voltage that the battery management system allows the battery to be discharged to", "%.2f V")),

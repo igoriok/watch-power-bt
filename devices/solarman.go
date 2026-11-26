@@ -131,17 +131,13 @@ func (s *solarmanDevice) readConn(ctx context.Context, conn *solarmanConn) ([]me
 	return conn.read(ctx, s.wanted(), s.markUnsupported)
 }
 
-// wanted are the blocks that a read asks for: the ones of the model, without the data of the battery management
-// system when the configuration leaves it out and without the optional blocks that the inverter does not have.
+// wanted are the blocks that a read asks for: the ones of the model, without the optional blocks that the
+// inverter does not have.
 func (s *solarmanDevice) wanted() []solarmanBlock {
 
 	blocks := make([]solarmanBlock, 0, len(s.blocks))
 
 	for _, block := range s.blocks {
-
-		if block.bms && s.conf.DisableBMS {
-			continue
-		}
 
 		if _, skip := s.unsupported.Load(block.start); skip {
 			continue

@@ -873,6 +873,32 @@ func TestSolarmanModels(t *testing.T) {
 		if got := values["grid_frequency"]; got != float32(50.01) {
 			t.Errorf("grid_frequency: got %v", got)
 		}
+
+		// The voltages and the currents that the map reads besides the powers.
+		logger.registers = map[uint16]uint16{167: 100, 168: 0xff9c, 169: 50, 152: 2300, 157: 2311, 158: 2312, 160: 150, 161: 0xff9c, 162: 25, 163: 0xfff6}
+
+		values = read(t, logger, solarmanModelDeyeSG05LP1)
+
+		// The lines of the grid power have the label line, the total has the same name without it.
+		for key, want := range map[string]int16{`grid_power{line="l1"}`: 100, `grid_power{line="l2"}`: -100, "grid_power": 50} {
+			if got := values[key]; got != want {
+				t.Errorf("%s: got %v, want %v", key, got, want)
+			}
+		}
+
+		for name, want := range map[string]float32{
+			"grid_voltage":                   230,
+			`load_voltage{line="l1"}`:        231.1,
+			`load_voltage{line="l2"}`:        231.2,
+			`grid_current{line="l1"}`:        1.5,
+			`grid_current{line="l2"}`:        -1,
+			`external_ct_current{line="l1"}`: 0.25,
+			`external_ct_current{line="l2"}`: -0.1,
+		} {
+			if got := values[name]; got != want {
+				t.Errorf("%s: got %v, want %v", name, got, want)
+			}
+		}
 	})
 }
 
@@ -957,34 +983,6 @@ func TestSolarmanOptionalBlock(t *testing.T) {
 		// The second read leaves out the request that was answered with the exception.
 		if got := logger.requests.Load() - first; got != first-1 {
 			t.Errorf("the second read made %d requests, want %d", got, first-1)
-		}
-	})
-
-	t.Run("the configuration leaves out the data of the battery management system", func(t *testing.T) {
-
-		logger := newFakeLogger(t)
-		logger.registers = map[uint16]uint16{316: 80}
-
-		cfg := logger.config()
-		cfg.DisableBMS = true
-
-		device, _ := NewSolarmanDevice(cfg)
-
-		read, err := device.Read()
-
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		for name := range metrics.Values(read) {
-			if strings.HasPrefix(name, "bms_") {
-				t.Errorf("got %s, the registers were not to be read", name)
-			}
-		}
-
-		// The state, the energy and the live data are still read, one request each.
-		if got := logger.requests.Load(); got != 3 {
-			t.Errorf("got %d requests, want 3", got)
 		}
 	})
 

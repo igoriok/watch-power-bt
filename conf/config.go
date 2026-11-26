@@ -105,11 +105,6 @@ type SolarmanConf struct {
 	// KeepOpen makes a stream use one connection for all its reads instead of connecting for every read.
 	// Some data loggers only allow one connection at a time, which is then not available to others.
 	KeepOpen bool `yaml:"keep_open"`
-
-	// DisableBMS stops the registers of the battery management system from being read. They are read by default.
-	// An inverter that answers a request for them with an exception is not asked again, so this is for one that
-	// does not answer at all, where every read would wait for the timeout.
-	DisableBMS bool `yaml:"disable_bms"`
 }
 
 func (SolarmanConf) DeviceType() string { return DeviceTypeSolarman }
