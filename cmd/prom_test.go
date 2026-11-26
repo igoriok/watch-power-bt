@@ -59,16 +59,16 @@ func TestPromHandler(t *testing.T) {
 
 	now := time.Now()
 
-	values := newCollector()
+	values := metric.NewCollector()
 
-	values.set("garage", []metric.Metric{
+	values.Set("garage", []metric.Metric{
 		{Def: voltage, Value: float32(53.5)},
 		{Def: metric.NewString("errors", "Errors"), Value: "none"},
 	}, now)
-	values.set("house", []metric.Metric{{Def: voltage, Value: float32(48.2)}}, now.Add(-30*time.Second))
+	values.Set("house", []metric.Metric{{Def: voltage, Value: float32(48.2)}}, now.Add(-30*time.Second))
 
 	// The shed sent something, but too long ago. The inverter has not sent anything yet.
-	values.set("shed", []metric.Metric{{Def: voltage, Value: float32(12)}}, now.Add(-time.Hour))
+	values.Set("shed", []metric.Metric{{Def: voltage, Value: float32(12)}}, now.Add(-time.Hour))
 
 	rec := httptest.NewRecorder()
 

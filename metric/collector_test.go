@@ -1,35 +1,33 @@
-package cmd
+package metric
 
 import (
 	"context"
 	"errors"
 	"testing"
 	"time"
-
-	"watch-power-bt/metric"
 )
 
-func testMetrics(value float32) []metric.Metric {
-	return []metric.Metric{{Def: metric.NewGauge("battery_voltage", "Battery voltage", "%.1f V"), Value: value}}
+func testMetrics(value float32) []Metric {
+	return []Metric{{Def: NewGauge("battery_voltage", "Battery voltage", "%.1f V"), Value: value}}
 }
 
 func TestCollectorGet(t *testing.T) {
 
-	c := newCollector()
+	c := NewCollector()
 	now := time.Now()
 
 	t.Run("nothing yet", func(t *testing.T) {
 
-		if _, ok := c.get("bms", now, time.Minute); ok {
-			t.Error("got metrics of a device that sent none")
+		if _, ok := c.Get("bms", now, time.Minute); ok {
+			t.Error("got metrics of a source that sent none")
 		}
 	})
 
 	t.Run("fresh metrics", func(t *testing.T) {
 
-		c.set("bms", testMetrics(53.5), now)
+		c.Set("bms", testMetrics(53.5), now)
 
-		metrics, ok := c.get("bms", now.Add(10*time.Second), time.Minute)
+		metrics, ok := c.Get("bms", now.Add(10*time.Second), time.Minute)
 
 		if !ok || len(metrics) != 1 || metrics[0].Value != float32(53.5) {
 			t.Errorf("got %v, %v", metrics, ok)
@@ -38,9 +36,9 @@ func TestCollectorGet(t *testing.T) {
 
 	t.Run("the latest metrics replace the earlier ones", func(t *testing.T) {
 
-		c.set("bms", testMetrics(54), now.Add(time.Second))
+		c.Set("bms", testMetrics(54), now.Add(time.Second))
 
-		metrics, _ := c.get("bms", now.Add(2*time.Second), time.Minute)
+		metrics, _ := c.Get("bms", now.Add(2*time.Second), time.Minute)
 
 		if len(metrics) != 1 || metrics[0].Value != float32(54) {
 			t.Errorf("got %v", metrics)
@@ -49,17 +47,17 @@ func TestCollectorGet(t *testing.T) {
 
 	t.Run("stale metrics", func(t *testing.T) {
 
-		if _, ok := c.get("bms", now.Add(time.Hour), time.Minute); ok {
+		if _, ok := c.Get("bms", now.Add(time.Hour), time.Minute); ok {
 			t.Error("got metrics that are older than the stale time")
 		}
 	})
 
 	t.Run("cleared", func(t *testing.T) {
 
-		c.clear("bms")
+		c.Clear("bms")
 
-		if _, ok := c.get("bms", now, time.Minute); ok {
-			t.Error("got metrics of a device that was cleared")
+		if _, ok := c.Get("bms", now, time.Minute); ok {
+			t.Error("got metrics of a source that was cleared")
 		}
 	})
 }
@@ -68,11 +66,11 @@ func TestCollectorRun(t *testing.T) {
 
 	t.Run("keeps what the stream sends and stops with the context", func(t *testing.T) {
 
-		c := newCollector()
+		c := NewCollector()
 
 		sent := make(chan struct{})
 
-		device := fakeDevice{stream: func(ctx context.Context, emit func([]metric.Metric)) error {
+		stream := func(ctx context.Context, emit func([]Metric)) error {
 
 			emit(testMetrics(53.5))
 
@@ -81,20 +79,20 @@ func TestCollectorRun(t *testing.T) {
 			<-ctx.Done()
 
 			return nil
-		}}
+		}
 
 		ctx, cancel := context.WithCancel(context.Background())
 
 		stopped := make(chan struct{})
 
 		go func() {
-			c.run(ctx, namedDevice{name: "bms", device: device})
+			c.Run(ctx, "bms", stream)
 			close(stopped)
 		}()
 
 		<-sent
 
-		if _, ok := c.get("bms", time.Now(), time.Minute); !ok {
+		if _, ok := c.Get("bms", time.Now(), time.Minute); !ok {
 			t.Error("the metrics that the stream sent are missing")
 		}
 
@@ -105,7 +103,7 @@ func TestCollectorRun(t *testing.T) {
 
 	t.Run("starts a stream that failed again and forgets what it sent", func(t *testing.T) {
 
-		c := newCollector()
+		c := NewCollector()
 		c.minBackoff = time.Millisecond
 		c.maxBackoff = 2 * time.Millisecond
 
@@ -113,7 +111,7 @@ func TestCollectorRun(t *testing.T) {
 
 		var count int
 
-		device := fakeDevice{stream: func(ctx context.Context, emit func([]metric.Metric)) error {
+		stream := func(ctx context.Context, emit func([]Metric)) error {
 
 			count++
 			starts <- count
@@ -126,14 +124,14 @@ func TestCollectorRun(t *testing.T) {
 			<-ctx.Done()
 
 			return nil
-		}}
+		}
 
 		ctx, cancel := context.WithCancel(context.Background())
 
 		stopped := make(chan struct{})
 
 		go func() {
-			c.run(ctx, namedDevice{name: "bms", device: device})
+			c.Run(ctx, "bms", stream)
 			close(stopped)
 		}()
 
@@ -142,7 +140,7 @@ func TestCollectorRun(t *testing.T) {
 		}
 
 		// The second stream sent nothing, the metrics of the first one are gone.
-		if _, ok := c.get("bms", time.Now(), time.Minute); ok {
+		if _, ok := c.Get("bms", time.Now(), time.Minute); ok {
 			t.Error("the metrics of the stream that failed are still there")
 		}
 
@@ -153,20 +151,20 @@ func TestCollectorRun(t *testing.T) {
 
 	t.Run("a cancelled context is not followed by another start", func(t *testing.T) {
 
-		c := newCollector()
+		c := NewCollector()
 		c.minBackoff = time.Millisecond
 
 		var count int
 
-		device := fakeDevice{stream: func(ctx context.Context, emit func([]metric.Metric)) error {
+		stream := func(ctx context.Context, emit func([]Metric)) error {
 			count++
 			return errors.New("stopped")
-		}}
+		}
 
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 
-		c.run(ctx, namedDevice{name: "bms", device: device})
+		c.Run(ctx, "bms", stream)
 
 		if count != 1 {
 			t.Errorf("the stream was started %d times", count)
@@ -175,7 +173,7 @@ func TestCollectorRun(t *testing.T) {
 
 	t.Run("the wait doubles up to the maximum", func(t *testing.T) {
 
-		c := newCollector()
+		c := NewCollector()
 		c.minBackoff = 2 * time.Millisecond
 		c.maxBackoff = 8 * time.Millisecond
 
@@ -183,7 +181,7 @@ func TestCollectorRun(t *testing.T) {
 
 		done := make(chan struct{})
 
-		device := fakeDevice{stream: func(ctx context.Context, emit func([]metric.Metric)) error {
+		stream := func(ctx context.Context, emit func([]Metric)) error {
 
 			times = append(times, time.Now())
 
@@ -194,14 +192,14 @@ func TestCollectorRun(t *testing.T) {
 			}
 
 			return errors.New("failed")
-		}}
+		}
 
 		ctx, cancel := context.WithCancel(context.Background())
 
 		stopped := make(chan struct{})
 
 		go func() {
-			c.run(ctx, namedDevice{name: "bms", device: device})
+			c.Run(ctx, "bms", stream)
 			close(stopped)
 		}()
 
