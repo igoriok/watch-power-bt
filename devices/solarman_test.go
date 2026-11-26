@@ -857,10 +857,6 @@ func TestSolarmanModels(t *testing.T) {
 		if got := values["grid_frequency"]; got != float32(50.01) {
 			t.Errorf("grid_frequency: got %v", got)
 		}
-
-		if _, ok := values["bms_soc"]; ok {
-			t.Error("the SG05LP1 must not read the battery management system")
-		}
 	})
 }
 
@@ -922,6 +918,57 @@ func TestSolarmanOptionalBlock(t *testing.T) {
 
 		if got := values["bms_temperature"]; got != float32(25.3) {
 			t.Errorf("bms_temperature: got %v", got)
+		}
+	})
+
+	t.Run("an inverter that has no such registers is not asked for them again", func(t *testing.T) {
+
+		logger := newFakeLogger(t)
+		logger.rejectFrom = 312
+
+		device, _ := NewSolarmanDevice(logger.config())
+
+		if _, err := device.Read(); err != nil {
+			t.Fatal(err)
+		}
+
+		first := logger.requests.Load()
+
+		if _, err := device.Read(); err != nil {
+			t.Fatal(err)
+		}
+
+		// The second read leaves out the request that was answered with the exception.
+		if got := logger.requests.Load() - first; got != first-1 {
+			t.Errorf("the second read made %d requests, want %d", got, first-1)
+		}
+	})
+
+	t.Run("the configuration leaves out the data of the battery management system", func(t *testing.T) {
+
+		logger := newFakeLogger(t)
+		logger.registers = map[uint16]uint16{316: 80}
+
+		cfg := logger.config()
+		cfg.DisableBMS = true
+
+		device, _ := NewSolarmanDevice(cfg)
+
+		metrics, err := device.Read()
+
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		for name := range metric.Values(metrics) {
+			if strings.HasPrefix(name, "bms_") {
+				t.Errorf("got %s, the registers were not to be read", name)
+			}
+		}
+
+		// The state, the energy and the live data are still read, one request each.
+		if got := logger.requests.Load(); got != 3 {
+			t.Errorf("got %d requests, want 3", got)
 		}
 	})
 

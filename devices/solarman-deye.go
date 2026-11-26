@@ -19,6 +19,9 @@ type solarmanBlock struct {
 	// management system. When the inverter answers a request for it with an exception, it is skipped.
 	optional bool
 
+	// bms is the block of the battery management system, which the configuration can leave out.
+	bms bool
+
 	layout io.Layout
 }
 
@@ -39,7 +42,7 @@ var solarmanModels = map[string][]solarmanBlock{
 	solarmanModelDeyeSG01LP1: solarmanDeyeBlocks(solarmanDeyeVariant{totalGridImport: solarmanDeyeImport32(79)}),
 	solarmanModelDeyeSG02LP1: solarmanDeyeBlocks(solarmanDeyeVariant{totalGridImport: solarmanDeyeImport32(80), pv3: true, gridPowerFactor: 10}),
 	solarmanModelDeyeSG03LP1: solarmanDeyeBlocks(solarmanDeyeVariant{totalGridImport: solarmanDeyeImport16AndFrequency}),
-	solarmanModelDeyeSG05LP1: solarmanDeyeBlocks(solarmanDeyeVariant{totalGridImport: solarmanDeyeImport32AndFrequency(80), noBMS: true}),
+	solarmanModelDeyeSG05LP1: solarmanDeyeBlocks(solarmanDeyeVariant{totalGridImport: solarmanDeyeImport32AndFrequency(80)}),
 }
 
 // solarmanRegister is the segment of the 16 bit register at address of the block that starts at start.
@@ -84,10 +87,6 @@ type solarmanDeyeVariant struct {
 
 	// pv3 is whether the inverter has a third PV string.
 	pv3 bool
-
-	// noBMS is whether the block of the battery management system (registers 312 to 319) is left out, for an
-	// inverter that does not answer it well.
-	noBMS bool
 
 	// gridPowerFactor is what the grid power is multiplied with, when it is not reported in watts. A value
 	// that is not set (zero) is 1.
@@ -135,17 +134,12 @@ func solarmanDeyeBlocks(v solarmanDeyeVariant) []solarmanBlock {
 		v.gridPowerFactor = 1
 	}
 
-	blocks := []solarmanBlock{
+	return []solarmanBlock{
 		solarmanDeyeState(),
 		solarmanDeyeEnergy(v),
 		solarmanDeyeLive(v),
+		solarmanDeyeBMS(),
 	}
-
-	if !v.noBMS {
-		blocks = append(blocks, solarmanDeyeBMS())
-	}
-
-	return blocks
 }
 
 // solarmanDeyeState is the block of the state of the inverter, register 59: 0 standby, 1 self-test, 2 normal,
@@ -297,6 +291,7 @@ func solarmanDeyeBMS() solarmanBlock {
 		start:    start,
 		count:    319 - start + 1,
 		optional: true,
+		bms:      true,
 		layout: io.Layout{
 			solarmanRegister(start, 312, io.UInt16BEDiv(100), metric.NewGauge("bms_charge_voltage", "Voltage that the battery management system wants the battery charged with", "%.2f V")),
 			solarmanRegister(start, 313, io.UInt16BEDiv(100), metric.NewGauge("bms_discharge_voltage", "Voltage that the battery management system allows the battery to be discharged to", "%.2f V")),

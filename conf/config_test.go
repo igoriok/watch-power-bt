@@ -104,6 +104,7 @@ devices:
     timeout: 5s
     interval: 30s
     keep_open: true
+    disable_bms: true
   minimal:
     type: solarman
     address: logger.local
@@ -127,6 +128,7 @@ devices:
 			Timeout:      5 * time.Second,
 			Interval:     30 * time.Second,
 			KeepOpen:     true,
+			DisableBMS:   true,
 		},
 		// What is not set stays zero, the device applies its defaults.
 		"minimal": SolarmanConf{Address: "logger.local", Serial: 123456789},

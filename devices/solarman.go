@@ -50,6 +50,10 @@ type solarmanDevice struct {
 
 	// traffic counts what was sent and received since the device was created, over all its connections.
 	traffic *traffic
+
+	// unsupported holds the start of the optional blocks that the inverter answered with an exception. It does
+	// not have them, so it is not asked for them again.
+	unsupported sync.Map
 }
 
 // NewSolarmanDevice creates the device of an inverter behind a Solarman data logger.
@@ -114,7 +118,7 @@ func (s *solarmanDevice) readOnce(ctx context.Context) ([]metric.Metric, error) 
 
 	defer conn.Close()
 
-	return conn.read(ctx, s.blocks)
+	return conn.read(ctx, s.wanted(), s.markUnsupported)
 }
 
 // readConn reads the registers on a connection that is open. Only one device at a time talks to a data logger.
@@ -128,7 +132,34 @@ func (s *solarmanDevice) readConn(ctx context.Context, conn *solarmanConn) ([]me
 
 	defer unlock()
 
-	return conn.read(ctx, s.blocks)
+	return conn.read(ctx, s.wanted(), s.markUnsupported)
+}
+
+// wanted are the blocks that a read asks for: the ones of the model, without the data of the battery management
+// system when the configuration leaves it out and without the optional blocks that the inverter does not have.
+func (s *solarmanDevice) wanted() []solarmanBlock {
+
+	blocks := make([]solarmanBlock, 0, len(s.blocks))
+
+	for _, block := range s.blocks {
+
+		if block.bms && s.conf.DisableBMS {
+			continue
+		}
+
+		if _, skip := s.unsupported.Load(block.start); skip {
+			continue
+		}
+
+		blocks = append(blocks, block)
+	}
+
+	return blocks
+}
+
+// markUnsupported remembers that the inverter does not have the registers of the block.
+func (s *solarmanDevice) markUnsupported(block solarmanBlock) {
+	s.unsupported.Store(block.start, struct{}{})
 }
 
 // address is where the data logger is, as host and port.
@@ -220,8 +251,9 @@ func (c *solarmanConn) Close() error {
 	return c.conn.Close()
 }
 
-// read reads the registers of the blocks and decodes them.
-func (c *solarmanConn) read(ctx context.Context, blocks []solarmanBlock) ([]metric.Metric, error) {
+// read reads the registers of the blocks and decodes them. An optional block that the inverter answers with an
+// exception is skipped and passed to unsupported, which can be nil.
+func (c *solarmanConn) read(ctx context.Context, blocks []solarmanBlock, unsupported func(solarmanBlock)) ([]metric.Metric, error) {
 
 	var metrics []metric.Metric
 
@@ -235,7 +267,12 @@ func (c *solarmanConn) read(ctx context.Context, blocks []solarmanBlock) ([]metr
 			var modbusErr *proto.ModbusError
 
 			if block.optional && errors.As(err, &modbusErr) {
-				solarmanLog.Printf("Skipping the registers %d to %d: %v", block.start, block.start+block.count-1, err)
+				solarmanLog.Printf("Skipping the registers %d to %d from now on: %v", block.start, block.start+block.count-1, err)
+
+				if unsupported != nil {
+					unsupported(block)
+				}
+
 				continue
 			}
 
