@@ -47,6 +47,9 @@ type solarmanDevice struct {
 	// conf is the configuration with the defaults applied, see solarmanResolveConf.
 	conf   conf.SolarmanConf
 	blocks []solarmanBlock
+
+	// traffic counts what was sent and received since the device was created, over all its connections.
+	traffic *traffic
 }
 
 // NewSolarmanDevice creates the device of an inverter behind a Solarman data logger.
@@ -59,8 +62,9 @@ func NewSolarmanDevice(cfg conf.SolarmanConf) (Device, error) {
 	}
 
 	return &solarmanDevice{
-		conf:   cfg,
-		blocks: solarmanModels[cfg.Model],
+		conf:    cfg,
+		blocks:  solarmanModels[cfg.Model],
+		traffic: newTraffic("responses_total", "Responses received from the data logger"),
 	}, nil
 }
 
@@ -178,8 +182,9 @@ func (s *solarmanDevice) dial(ctx context.Context) (*solarmanConn, error) {
 	solarmanLog.Printf("Connected to %s", address)
 
 	return &solarmanConn{
-		conf: s.conf,
-		conn: conn,
+		conf:    s.conf,
+		conn:    conn,
+		traffic: s.traffic,
 		// Like pysolarman, the first sequence number is random. The data logger echoes it.
 		seq: byte(rand.IntN(0xfe) + 1),
 	}, nil
@@ -199,6 +204,10 @@ func solarmanStreamError(ctx context.Context, err error) error {
 type solarmanConn struct {
 	conf conf.SolarmanConf
 	conn net.Conn
+
+	// traffic counts what the connection sends and receives. It belongs to the device and is nil in a
+	// connection that does not count.
+	traffic *traffic
 
 	assembler proto.SolarmanV5Assembler
 
@@ -236,7 +245,7 @@ func (c *solarmanConn) read(ctx context.Context, blocks []solarmanBlock) ([]metr
 		metrics = append(metrics, block.layout.Decode(registers)...)
 	}
 
-	return metrics, nil
+	return append(metrics, c.traffic.metrics()...), nil
 }
 
 // readBlock reads the registers of the block with as many requests as the most registers that a request may
@@ -289,6 +298,8 @@ func (c *solarmanConn) readRegisters(ctx context.Context, function byte, start, 
 		return nil, solarmanIOError(ctx, err)
 	}
 
+	c.traffic.sent(len(frame))
+
 	buf := make([]byte, solarmanReadSize)
 
 	for {
@@ -298,6 +309,8 @@ func (c *solarmanConn) readRegisters(ctx context.Context, function byte, start, 
 		if err != nil {
 			return nil, solarmanIOError(ctx, err)
 		}
+
+		c.traffic.received(n)
 
 		solarmanLog.Printf("Read %d bytes", n)
 
@@ -322,7 +335,9 @@ func (c *solarmanConn) handle(frames [][]byte, request []byte) (registers []byte
 			solarmanLog.Printf("Writing %d bytes", len(response))
 
 			// The data logger is told the time to be content, a failure to do so shows in the next read.
-			_, _ = c.conn.Write(response)
+			if _, writeErr := c.conn.Write(response); writeErr == nil {
+				c.traffic.wrote(len(response))
+			}
 
 			continue
 		}
@@ -339,6 +354,9 @@ func (c *solarmanConn) handle(frames [][]byte, request []byte) (registers []byte
 		}
 
 		answered = true
+
+		// Whatever is wrong with it, it is the response to the request.
+		c.traffic.reply()
 
 		if frameErr != nil {
 			err = frameErr

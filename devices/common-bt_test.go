@@ -73,7 +73,7 @@ func TestBtConnectInvalidAddress(t *testing.T) {
 
 func TestBtNotifyTo(t *testing.T) {
 
-	// log the notifications to a buffer and put the logger back afterwards
+	// log to a buffer and put the logger back afterwards
 	var buf bytes.Buffer
 
 	original := btLog
@@ -81,7 +81,7 @@ func TestBtNotifyTo(t *testing.T) {
 
 	t.Cleanup(func() { btLog = original })
 
-	t.Run("logs the size of the notification and sends a copy of its data", func(t *testing.T) {
+	t.Run("sends a copy of the data and logs nothing", func(t *testing.T) {
 
 		buf.Reset()
 
@@ -100,9 +100,8 @@ func TestBtNotifyTo(t *testing.T) {
 			t.Errorf("got % x, want the data as it was notified", got)
 		}
 
-		// Only the size, never the data.
-		if got, want := buf.String(), "bt: Notification: 4 bytes\n"; got != want {
-			t.Errorf("got %q, want %q", got, want)
+		if buf.Len() != 0 {
+			t.Errorf("got the log %q, want none", buf.String())
 		}
 	})
 

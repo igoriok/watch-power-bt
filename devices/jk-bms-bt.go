@@ -44,6 +44,9 @@ type jkBmsBtDevice struct {
 	// conf is the configuration with the defaults applied, see jkBmsBtResolveConf.
 	conf   conf.JkBmsBtConf
 	layout io.Layout
+
+	// traffic counts what was sent and received since the device was created, over all its connections.
+	traffic *traffic
 }
 
 // NewJkBmsBtDevice creates the JK BMS device.
@@ -62,8 +65,9 @@ func NewJkBmsBtDevice(cfg conf.JkBmsBtConf) (Device, error) {
 	}
 
 	return &jkBmsBtDevice{
-		conf:   cfg,
-		layout: layout,
+		conf:    cfg,
+		layout:  layout,
+		traffic: newTraffic("notifications_total", "Notifications received from the BMS"),
 	}, nil
 }
 
@@ -72,7 +76,7 @@ func (j *jkBmsBtDevice) Read() ([]metric.Metric, error) {
 
 	ctx := context.Background()
 
-	conn, err := jkBmsBtConnect(ctx, j.conf, j.layout)
+	conn, err := jkBmsBtConnect(ctx, j.conf, j.layout, j.traffic)
 
 	if err != nil {
 		return nil, err
@@ -87,7 +91,7 @@ func (j *jkBmsBtDevice) Read() ([]metric.Metric, error) {
 // sending, at most one per interval, until ctx is done or the connection fails.
 func (j *jkBmsBtDevice) Stream(ctx context.Context, emit func([]metric.Metric)) error {
 
-	conn, err := jkBmsBtConnect(ctx, j.conf, j.layout)
+	conn, err := jkBmsBtConnect(ctx, j.conf, j.layout, j.traffic)
 
 	if err != nil {
 		return jkBmsBtStreamError(ctx, err)
@@ -105,6 +109,10 @@ type jkBmsBtConn struct {
 	// conf is the configuration with the defaults applied, see jkBmsBtResolveConf.
 	conf    conf.JkBmsBtConf
 	handler *proto.JkBmsBtBinaryHandler
+
+	// traffic counts what the connection sends and receives. It belongs to the device and is nil in a
+	// connection that does not count.
+	traffic *traffic
 
 	// dev is the connected device. chars are the characteristics of the BMS. The older BLE module has one,
 	// the newer one has two with the same UUID: one that the commands are written to and one that
@@ -130,11 +138,12 @@ type jkBmsBtConn struct {
 
 // newJkBmsBtConn starts the notifications of the BMS that dev is connected to. It takes over dev,
 // closing the connection disconnects it, and it is also disconnected when this fails.
-func newJkBmsBtConn(ctx context.Context, dev bluetooth.Device, cfg conf.JkBmsBtConf, layout io.Layout) (*jkBmsBtConn, error) {
+func newJkBmsBtConn(ctx context.Context, dev bluetooth.Device, cfg conf.JkBmsBtConf, layout io.Layout, traffic *traffic) (*jkBmsBtConn, error) {
 
 	conn := &jkBmsBtConn{
 		conf:      cfg,
 		handler:   proto.NewJkBmsBtBinaryHandler(layout),
+		traffic:   traffic,
 		dev:       dev,
 		connected: true,
 	}
@@ -250,7 +259,7 @@ func (conn *jkBmsBtConn) read(ctx context.Context) ([]metric.Metric, error) {
 		return nil, err
 	}
 
-	return slices.Concat(info, data), nil
+	return slices.Concat(info, data, conn.traffic.metrics()), nil
 }
 
 // readDeviceInfo asks the BMS for the device info record and waits for it. The BMS only answers
@@ -333,17 +342,19 @@ func (conn *jkBmsBtConn) streamCellData(ctx context.Context, info []metric.Metri
 
 		last = time.Now()
 
-		emit(slices.Concat(info, cells))
+		emit(slices.Concat(info, cells, conn.traffic.metrics()))
 	}
 }
 
 // discardPending drops the notifications that were received but not handled yet and the records
-// that were handled but not taken.
+// that were handled but not taken. The notifications are still counted, they did arrive.
 func (conn *jkBmsBtConn) discardPending() {
 
 	for {
 		select {
-		case <-conn.values:
+		case value := <-conn.values:
+			conn.traffic.received(len(value))
+			conn.traffic.reply()
 		default:
 			conn.handler.Discard()
 			return
@@ -351,9 +362,21 @@ func (conn *jkBmsBtConn) discardPending() {
 	}
 }
 
-// send writes the command without waiting for a response, like the BMS expects it. The first time it
-// tries the characteristics until one accepts the write and then keeps using that one.
+// send writes the command and counts it as a request when that worked.
 func (conn *jkBmsBtConn) send(command []byte) error {
+
+	err := conn.write(command)
+
+	if err == nil {
+		conn.traffic.sent(len(command))
+	}
+
+	return err
+}
+
+// write writes the command without waiting for a response, like the BMS expects it. The first time it
+// tries the characteristics until one accepts the write and then keeps using that one.
+func (conn *jkBmsBtConn) write(command []byte) error {
 
 	if conn.writer != nil {
 
@@ -416,6 +439,9 @@ func (conn *jkBmsBtConn) handle(value []byte) {
 	conn.notifications++
 	conn.received += len(value)
 
+	conn.traffic.received(len(value))
+	conn.traffic.reply()
+
 	// The records are not logged, a stream receives one every second or so.
 	conn.handler.Push(value)
 }
@@ -470,7 +496,7 @@ func jkBmsBtResolveConf(cfg conf.JkBmsBtConf) (conf.JkBmsBtConf, error) {
 
 // jkBmsBtConnect finds the BMS, connects to it and returns the connection, which must be closed when it is
 // no longer needed. Like mpp-solar it does not pair, it only connects, retrying a few times.
-func jkBmsBtConnect(ctx context.Context, cfg conf.JkBmsBtConf, layout io.Layout) (*jkBmsBtConn, error) {
+func jkBmsBtConnect(ctx context.Context, cfg conf.JkBmsBtConf, layout io.Layout, traffic *traffic) (*jkBmsBtConn, error) {
 
 	dev, err := btConnect(ctx, cfg.Mac, cfg.DiscoveryTimeout, cfg.ConnectAttempts)
 
@@ -478,5 +504,5 @@ func jkBmsBtConnect(ctx context.Context, cfg conf.JkBmsBtConf, layout io.Layout)
 		return nil, err
 	}
 
-	return newJkBmsBtConn(ctx, dev, cfg, layout)
+	return newJkBmsBtConn(ctx, dev, cfg, layout, traffic)
 }
