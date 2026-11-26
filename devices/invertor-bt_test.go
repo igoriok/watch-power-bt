@@ -6,12 +6,12 @@ import (
 	"time"
 	"watch-power-bt/conf"
 	"watch-power-bt/io"
-	"watch-power-bt/metric"
+	"watch-power-bt/metrics"
 )
 
 // decode returns the values of the record by name.
 func decode(layout io.Layout, value []byte) map[string]interface{} {
-	return metric.Values(layout.Decode(value))
+	return metrics.Values(layout.Decode(value))
 }
 
 func TestInvertorBtMetricsAreDescribed(t *testing.T) {

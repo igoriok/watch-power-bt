@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"testing"
 
-	"watch-power-bt/metric"
+	"watch-power-bt/metrics"
 )
 
 func TestPrometheusOutput(t *testing.T) {
@@ -15,14 +15,14 @@ func TestPrometheusOutput(t *testing.T) {
 
 		p := NewPrometheusOutput(&buf)
 
-		p.Add("jk-bms-bt", "bms", []metric.Metric{
-			{Def: metric.NewGauge("battery_voltage", "Battery voltage", "%.3f V"), Value: float32(53.692)},
-			{Def: metric.NewCounter("cycle_count", "Number of cycles", "%d"), Value: uint32(7)},
-			{Def: metric.NewGauge("battery_percent", "State of charge", "%d %%"), Value: uint8(99)},
-			{Def: metric.NewBool("charging_enabled", "Charging is allowed"), Value: true},
-			{Def: metric.NewBool("heating", "Heating is on"), Value: false},
-			{Def: metric.NewGauge("temperature", "Temperature", "%d °C"), Value: int16(-5)},
-			{Def: metric.NewString("errors", "Errors"), Value: "Wire resistance"},
+		p.Add("jk-bms-bt", "bms", []metrics.Metric{
+			{Def: metrics.NewGauge("battery_voltage", "Battery voltage", "%.3f V"), Value: float32(53.692)},
+			{Def: metrics.NewCounter("cycle_count", "Number of cycles", "%d"), Value: uint32(7)},
+			{Def: metrics.NewGauge("battery_percent", "State of charge", "%d %%"), Value: uint8(99)},
+			{Def: metrics.NewBool("charging_enabled", "Charging is allowed"), Value: true},
+			{Def: metrics.NewBool("heating", "Heating is on"), Value: false},
+			{Def: metrics.NewGauge("temperature", "Temperature", "%d °C"), Value: int16(-5)},
+			{Def: metrics.NewString("errors", "Errors"), Value: "Wire resistance"},
 		})
 
 		if err := p.Flush(); err != nil {
@@ -63,12 +63,12 @@ jk_bms_bt_up{device="bms"} 1
 
 		p := NewPrometheusOutput(&buf)
 
-		voltage := metric.NewGauge("battery_voltage", "Battery voltage", "%.1f V")
+		voltage := metrics.NewGauge("battery_voltage", "Battery voltage", "%.1f V")
 
-		p.Add("jk-bms-bt", "garage", []metric.Metric{{Def: voltage, Value: float32(53.5)}})
+		p.Add("jk-bms-bt", "garage", []metrics.Metric{{Def: voltage, Value: float32(53.5)}})
 		p.AddDown("jk-bms-bt", "shed")
-		p.Add("jk-bms-bt", "house", []metric.Metric{{Def: voltage, Value: float32(48.2)}})
-		p.Add("inverter", "inv", []metric.Metric{{Def: voltage, Value: float32(51.6)}})
+		p.Add("jk-bms-bt", "house", []metrics.Metric{{Def: voltage, Value: float32(48.2)}})
+		p.Add("inverter", "inv", []metrics.Metric{{Def: voltage, Value: float32(51.6)}})
 
 		if err := p.Flush(); err != nil {
 			t.Fatal(err)
@@ -121,8 +121,8 @@ jk_bms_bt_up{device="house"} 1
 
 		p := NewPrometheusOutput(&buf)
 
-		p.Add("d", "x", []metric.Metric{
-			{Def: metric.NewGauge("m", "line one\nline two \\ end", "%d"), Value: 1},
+		p.Add("d", "x", []metrics.Metric{
+			{Def: metrics.NewGauge("m", "line one\nline two \\ end", "%d"), Value: 1},
 		})
 
 		if err := p.Flush(); err != nil {

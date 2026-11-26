@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"watch-power-bt/conf"
-	"watch-power-bt/metric"
+	"watch-power-bt/metrics"
 	"watch-power-bt/proto"
 )
 
@@ -69,17 +69,17 @@ func NewSolarmanDevice(cfg conf.SolarmanConf) (Device, error) {
 }
 
 // Read connects to the data logger, reads the registers once and disconnects.
-func (s *solarmanDevice) Read() ([]metric.Metric, error) {
+func (s *solarmanDevice) Read() ([]metrics.Metric, error) {
 	return s.readOnce(context.Background())
 }
 
 // Stream reads the inverter every interval and sends what it read to emit, until ctx is done. It connects
 // for every read, so that the data logger is free for others in between, unless the configuration keeps
 // the connection open for all the reads.
-func (s *solarmanDevice) Stream(ctx context.Context, emit func([]metric.Metric)) error {
+func (s *solarmanDevice) Stream(ctx context.Context, emit func([]metrics.Metric)) error {
 
 	if !s.conf.KeepOpen {
-		return Poll(ctx, func() ([]metric.Metric, error) { return s.readOnce(ctx) }, s.conf.Interval, emit)
+		return Poll(ctx, func() ([]metrics.Metric, error) { return s.readOnce(ctx) }, s.conf.Interval, emit)
 	}
 
 	conn, err := s.dial(ctx)
@@ -90,13 +90,13 @@ func (s *solarmanDevice) Stream(ctx context.Context, emit func([]metric.Metric))
 
 	defer conn.Close()
 
-	err = Poll(ctx, func() ([]metric.Metric, error) { return s.readConn(ctx, conn) }, s.conf.Interval, emit)
+	err = Poll(ctx, func() ([]metrics.Metric, error) { return s.readConn(ctx, conn) }, s.conf.Interval, emit)
 
 	return solarmanStreamError(ctx, err)
 }
 
 // readOnce connects, reads the registers and disconnects. Only one device at a time talks to a data logger.
-func (s *solarmanDevice) readOnce(ctx context.Context) ([]metric.Metric, error) {
+func (s *solarmanDevice) readOnce(ctx context.Context) ([]metrics.Metric, error) {
 
 	unlock, err := lockSolarmanEndpoint(ctx, s.address())
 
@@ -118,7 +118,7 @@ func (s *solarmanDevice) readOnce(ctx context.Context) ([]metric.Metric, error) 
 }
 
 // readConn reads the registers on a connection that is open. Only one device at a time talks to a data logger.
-func (s *solarmanDevice) readConn(ctx context.Context, conn *solarmanConn) ([]metric.Metric, error) {
+func (s *solarmanDevice) readConn(ctx context.Context, conn *solarmanConn) ([]metrics.Metric, error) {
 
 	unlock, err := lockSolarmanEndpoint(ctx, s.address())
 
@@ -244,9 +244,9 @@ func (c *solarmanConn) Close() error {
 
 // read reads the registers of the blocks and decodes them. An optional block that the inverter answers with an
 // exception is skipped and passed to unsupported, which can be nil.
-func (c *solarmanConn) read(ctx context.Context, blocks []solarmanBlock, unsupported func(solarmanBlock)) ([]metric.Metric, error) {
+func (c *solarmanConn) read(ctx context.Context, blocks []solarmanBlock, unsupported func(solarmanBlock)) ([]metrics.Metric, error) {
 
-	var metrics []metric.Metric
+	var metrics []metrics.Metric
 
 	for _, block := range blocks {
 

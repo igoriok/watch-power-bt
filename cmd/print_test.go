@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"watch-power-bt/conf"
-	"watch-power-bt/metric"
+	"watch-power-bt/metrics"
 )
 
 func TestPrintDevices(t *testing.T) {
@@ -16,15 +16,15 @@ func TestPrintDevices(t *testing.T) {
 
 		var out bytes.Buffer
 
-		bms := []metric.Metric{
-			{Def: metric.NewGauge("battery_voltage", "Battery voltage in V", "%.1f"), Value: float32(53.46)},
-			{Def: metric.NewCounter("cycle_count", "Number of cycles", "%d"), Value: uint32(7)},
+		bms := []metrics.Metric{
+			{Def: metrics.NewGauge("battery_voltage", "Battery voltage in V", "%.1f"), Value: float32(53.46)},
+			{Def: metrics.NewCounter("cycle_count", "Number of cycles", "%d"), Value: uint32(7)},
 		}
 
 		err := printDevices(&out, []namedDevice{
 			{name: "bms", device: fakeDevice{metrics: bms}},
-			{name: "inv", device: fakeDevice{metrics: []metric.Metric{
-				{Def: metric.NewGauge("ac_input_voltage", "AC input voltage in V", "%.1f"), Value: float32(230.1)},
+			{name: "inv", device: fakeDevice{metrics: []metrics.Metric{
+				{Def: metrics.NewGauge("ac_input_voltage", "AC input voltage in V", "%.1f"), Value: float32(230.1)},
 			}}},
 		})
 
@@ -49,7 +49,7 @@ func TestPrintDevices(t *testing.T) {
 
 		err := printDevices(&out, []namedDevice{
 			{name: "bms", device: fakeDevice{err: errors.New("not found")}},
-			{name: "inv", device: fakeDevice{metrics: []metric.Metric{{Def: metric.NewString("mode", "Work mode"), Value: "L"}}}},
+			{name: "inv", device: fakeDevice{metrics: []metrics.Metric{{Def: metrics.NewString("mode", "Work mode"), Value: "L"}}}},
 		})
 
 		if err == nil || !strings.Contains(err.Error(), `read "bms": not found`) {

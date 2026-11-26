@@ -9,20 +9,20 @@ import (
 	"time"
 
 	"watch-power-bt/conf"
-	"watch-power-bt/metric"
+	"watch-power-bt/metrics"
 )
 
 // fakeDevice is a device that returns what it is given. Its stream is the one that is given, or it
 // sends nothing until the context is done.
 type fakeDevice struct {
-	metrics []metric.Metric
+	metrics []metrics.Metric
 	err     error
-	stream  func(ctx context.Context, emit func([]metric.Metric)) error
+	stream  func(ctx context.Context, emit func([]metrics.Metric)) error
 }
 
-func (f fakeDevice) Read() ([]metric.Metric, error) { return f.metrics, f.err }
+func (f fakeDevice) Read() ([]metrics.Metric, error) { return f.metrics, f.err }
 
-func (f fakeDevice) Stream(ctx context.Context, emit func([]metric.Metric)) error {
+func (f fakeDevice) Stream(ctx context.Context, emit func([]metrics.Metric)) error {
 
 	if f.stream != nil {
 		return f.stream(ctx, emit)
@@ -36,19 +36,19 @@ func (f fakeDevice) Stream(ctx context.Context, emit func([]metric.Metric)) erro
 // untouchedDevice fails the test when it is used.
 type untouchedDevice struct{ t *testing.T }
 
-func (u untouchedDevice) Read() ([]metric.Metric, error) {
+func (u untouchedDevice) Read() ([]metrics.Metric, error) {
 	u.t.Error("the device must not be read")
 	return nil, nil
 }
 
-func (u untouchedDevice) Stream(context.Context, func([]metric.Metric)) error {
+func (u untouchedDevice) Stream(context.Context, func([]metrics.Metric)) error {
 	u.t.Error("the device must not be streamed")
 	return nil
 }
 
 func TestPromHandler(t *testing.T) {
 
-	voltage := metric.NewGauge("battery_voltage", "Battery voltage", "%.1f V")
+	voltage := metrics.NewGauge("battery_voltage", "Battery voltage", "%.1f V")
 
 	devs := []namedDevice{
 		{name: "garage", kind: "jk-bms-bt", device: untouchedDevice{t}},
@@ -59,16 +59,16 @@ func TestPromHandler(t *testing.T) {
 
 	now := time.Now()
 
-	values := metric.NewCollector()
+	values := metrics.NewCollector()
 
-	values.Set("garage", []metric.Metric{
+	values.Set("garage", []metrics.Metric{
 		{Def: voltage, Value: float32(53.5)},
-		{Def: metric.NewString("errors", "Errors"), Value: "none"},
+		{Def: metrics.NewString("errors", "Errors"), Value: "none"},
 	}, now)
-	values.Set("house", []metric.Metric{{Def: voltage, Value: float32(48.2)}}, now.Add(-30*time.Second))
+	values.Set("house", []metrics.Metric{{Def: voltage, Value: float32(48.2)}}, now.Add(-30*time.Second))
 
 	// The shed sent something, but too long ago. The inverter has not sent anything yet.
-	values.Set("shed", []metric.Metric{{Def: voltage, Value: float32(12)}}, now.Add(-time.Hour))
+	values.Set("shed", []metrics.Metric{{Def: voltage, Value: float32(12)}}, now.Add(-time.Hour))
 
 	rec := httptest.NewRecorder()
 

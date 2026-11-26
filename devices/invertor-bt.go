@@ -8,7 +8,7 @@ import (
 	"time"
 	"watch-power-bt/conf"
 	"watch-power-bt/io"
-	"watch-power-bt/metric"
+	"watch-power-bt/metrics"
 
 	"github.com/godbus/dbus/v5"
 	"github.com/muka/go-bluetooth/bluez/profile/adapter"
@@ -40,36 +40,36 @@ const (
 var invertorBtLayouts = map[string]io.Layout{
 
 	CHAR_0X2A03: {
-		io.NewSegment(0, 2, io.UInt16Div(10), metric.NewGauge("ac_input_voltage", "AC input voltage", "%.1f V")),
-		io.NewSegment(2, 2, io.UInt16Div(10), metric.NewGauge("ac_input_frequency", "AC input frequency", "%.1f Hz")),
-		io.NewSegment(4, 2, io.UInt16Div(10), metric.NewGauge("ac_output_voltage", "AC output voltage", "%.1f V")),
-		io.NewSegment(6, 2, io.UInt16Div(10), metric.NewGauge("ac_output_frequency", "AC output frequency", "%.1f Hz")),
-		io.NewSegment(8, 2, io.UInt16, metric.NewGauge("ac_output_apparent_power", "AC output apparent power", "%d VA")),
-		io.NewSegment(10, 2, io.UInt16, metric.NewGauge("ac_output_active_power", "AC output active power", "%d W")),
-		io.NewSegment(12, 2, io.UInt16, metric.NewGauge("ac_output_load", "AC output load", "%d %%")),
-		io.NewSegment(14, 2, io.UInt16, metric.NewGauge("bus_voltage", "Bus voltage", "%d V")),
-		io.NewSegment(16, 2, io.UInt16Div(100), metric.NewGauge("battery_voltage", "Battery voltage", "%.2f V")),
-		io.NewSegment(18, 2, io.UInt16, metric.NewGauge("battery_charging_current", "Battery charging current", "%d A")),
+		io.NewSegment(0, 2, io.UInt16Div(10), metrics.NewGauge("ac_input_voltage", "AC input voltage", "%.1f V")),
+		io.NewSegment(2, 2, io.UInt16Div(10), metrics.NewGauge("ac_input_frequency", "AC input frequency", "%.1f Hz")),
+		io.NewSegment(4, 2, io.UInt16Div(10), metrics.NewGauge("ac_output_voltage", "AC output voltage", "%.1f V")),
+		io.NewSegment(6, 2, io.UInt16Div(10), metrics.NewGauge("ac_output_frequency", "AC output frequency", "%.1f Hz")),
+		io.NewSegment(8, 2, io.UInt16, metrics.NewGauge("ac_output_apparent_power", "AC output apparent power", "%d VA")),
+		io.NewSegment(10, 2, io.UInt16, metrics.NewGauge("ac_output_active_power", "AC output active power", "%d W")),
+		io.NewSegment(12, 2, io.UInt16, metrics.NewGauge("ac_output_load", "AC output load", "%d %%")),
+		io.NewSegment(14, 2, io.UInt16, metrics.NewGauge("bus_voltage", "Bus voltage", "%d V")),
+		io.NewSegment(16, 2, io.UInt16Div(100), metrics.NewGauge("battery_voltage", "Battery voltage", "%.2f V")),
+		io.NewSegment(18, 2, io.UInt16, metrics.NewGauge("battery_charging_current", "Battery charging current", "%d A")),
 	},
 
 	CHAR_0X2A04: {
-		io.NewSegment(0, 2, io.UInt16, metric.NewGauge("battery_capacity", "Battery capacity", "%d %%")),
-		io.NewSegment(2, 2, io.UInt16, metric.NewGauge("inverter_heat_sink_temperature", "Temperature of the heat sink of the inverter", "%d °C")),
-		io.NewSegment(4, 2, io.UInt16, metric.NewGauge("battery_discharge_current", "Battery discharge current", "%d A")),
-		io.NewSegment(6, 1, invertorBtStatus, metric.NewString("status", "Status bits of the inverter")),
-		io.NewSegment(12, 1, io.String, metric.NewString("mode", "Work mode of the inverter, like L for line")),
-		io.NewSegment(14, 2, invertorBtAcInputPower, metric.NewGauge("ac_input_power", "AC input power", "%d W")),
+		io.NewSegment(0, 2, io.UInt16, metrics.NewGauge("battery_capacity", "Battery capacity", "%d %%")),
+		io.NewSegment(2, 2, io.UInt16, metrics.NewGauge("inverter_heat_sink_temperature", "Temperature of the heat sink of the inverter", "%d °C")),
+		io.NewSegment(4, 2, io.UInt16, metrics.NewGauge("battery_discharge_current", "Battery discharge current", "%d A")),
+		io.NewSegment(6, 1, invertorBtStatus, metrics.NewString("status", "Status bits of the inverter")),
+		io.NewSegment(12, 1, io.String, metrics.NewString("mode", "Work mode of the inverter, like L for line")),
+		io.NewSegment(14, 2, invertorBtAcInputPower, metrics.NewGauge("ac_input_power", "AC input power", "%d W")),
 	},
 
 	CHAR_0X2A05: {
-		io.NewSegment(0, 2, io.UInt16Div(10), metric.NewGauge("nominal_ac_input_voltage", "Nominal AC input voltage", "%.1f V")),
-		io.NewSegment(8, 2, io.UInt16Div(10), metric.NewGauge("nominal_ac_input_current", "Nominal AC input current", "%.1f A")),
-		io.NewSegment(14, 2, io.UInt16Div(10), metric.NewGauge("rated_battery_voltage", "Rated battery voltage", "%.1f V")),
-		io.NewSegment(4, 2, io.UInt16Div(10), metric.NewGauge("nominal_ac_output_voltage", "Nominal AC output voltage", "%.1f V")),
-		io.NewSegment(6, 2, io.UInt16Div(10), metric.NewGauge("nominal_ac_output_frequency", "Nominal AC output frequency", "%.1f Hz")),
-		io.NewSegment(8, 2, io.UInt16Div(10), metric.NewGauge("nominal_ac_output_current", "Nominal AC output current", "%.1f A")),
-		io.NewSegment(10, 2, io.UInt16, metric.NewGauge("nominal_ac_output_apparent_power", "Nominal AC output apparent power", "%d VA")),
-		io.NewSegment(12, 2, io.UInt16, metric.NewGauge("nominal_ac_output_active_power", "Nominal AC output active power", "%d W")),
+		io.NewSegment(0, 2, io.UInt16Div(10), metrics.NewGauge("nominal_ac_input_voltage", "Nominal AC input voltage", "%.1f V")),
+		io.NewSegment(8, 2, io.UInt16Div(10), metrics.NewGauge("nominal_ac_input_current", "Nominal AC input current", "%.1f A")),
+		io.NewSegment(14, 2, io.UInt16Div(10), metrics.NewGauge("rated_battery_voltage", "Rated battery voltage", "%.1f V")),
+		io.NewSegment(4, 2, io.UInt16Div(10), metrics.NewGauge("nominal_ac_output_voltage", "Nominal AC output voltage", "%.1f V")),
+		io.NewSegment(6, 2, io.UInt16Div(10), metrics.NewGauge("nominal_ac_output_frequency", "Nominal AC output frequency", "%.1f Hz")),
+		io.NewSegment(8, 2, io.UInt16Div(10), metrics.NewGauge("nominal_ac_output_current", "Nominal AC output current", "%.1f A")),
+		io.NewSegment(10, 2, io.UInt16, metrics.NewGauge("nominal_ac_output_apparent_power", "Nominal AC output apparent power", "%d VA")),
+		io.NewSegment(12, 2, io.UInt16, metrics.NewGauge("nominal_ac_output_active_power", "Nominal AC output active power", "%d W")),
 	},
 }
 
@@ -120,11 +120,11 @@ func NewInvertorBtDevice(cfg conf.InverterBtConf) (Device, error) {
 
 // Stream reads the inverter every interval and sends what it read to emit, until ctx is done. The inverter
 // cannot push its values, so every read connects, reads the characteristics and disconnects.
-func (bt *invertorBtDevice) Stream(ctx context.Context, emit func([]metric.Metric)) error {
+func (bt *invertorBtDevice) Stream(ctx context.Context, emit func([]metrics.Metric)) error {
 	return Poll(ctx, bt.Read, bt.interval, emit)
 }
 
-func (bt *invertorBtDevice) Read() ([]metric.Metric, error) {
+func (bt *invertorBtDevice) Read() ([]metrics.Metric, error) {
 
 	chars, err := getCharacteristics(bt.addr, []string{CHAR_0X2A01, CHAR_0X2A02, CHAR_0X2A03, CHAR_0X2A04, CHAR_0X2A05, CHAR_0X2A06, CHAR_0X2A07, CHAR_0X2A08, CHAR_0X2A09, CHAR_0X2A0B})
 
@@ -132,7 +132,7 @@ func (bt *invertorBtDevice) Read() ([]metric.Metric, error) {
 		return nil, err
 	}
 
-	var metrics []metric.Metric
+	var metrics []metrics.Metric
 
 	// In the order of the characteristics, so that the metrics always come in the same order.
 	for _, key := range slices.Sorted(maps.Keys(chars)) {

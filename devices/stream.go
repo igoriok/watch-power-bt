@@ -4,12 +4,12 @@ import (
 	"context"
 	"time"
 
-	"watch-power-bt/metric"
+	"watch-power-bt/metrics"
 )
 
 // Poll streams a device that cannot push its metrics: it calls read at once and then every interval
 // and sends what it returned to emit. It returns nil when ctx is done and the error of a read that failed.
-func Poll(ctx context.Context, read func() ([]metric.Metric, error), interval time.Duration, emit func([]metric.Metric)) error {
+func Poll(ctx context.Context, read func() ([]metrics.Metric, error), interval time.Duration, emit func([]metrics.Metric)) error {
 
 	timer := time.NewTimer(0)
 	defer timer.Stop()

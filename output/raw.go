@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"watch-power-bt/metric"
+	"watch-power-bt/metrics"
 )
 
 type rawOutput struct {
@@ -21,11 +21,11 @@ func NewRawOutput(writer io.Writer) Output {
 	}
 }
 
-func (raw *rawOutput) Write(metrics []metric.Metric) error {
+func (raw *rawOutput) Write(list []metrics.Metric) error {
 
-	sorted := slices.Clone(metrics)
+	sorted := slices.Clone(list)
 
-	slices.SortStableFunc(sorted, func(a, b metric.Metric) int {
+	slices.SortStableFunc(sorted, func(a, b metrics.Metric) int {
 		return strings.Compare(a.Name, b.Name)
 	})
 

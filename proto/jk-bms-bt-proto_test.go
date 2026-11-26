@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"watch-power-bt/io"
-	"watch-power-bt/metric"
+	"watch-power-bt/metrics"
 )
 
 // Records taken from the mpp-solar test suite.
@@ -37,7 +37,7 @@ func mustDecodeHex(t *testing.T, s string) []byte {
 
 // decodeLayout returns the values of the record by name.
 func decodeLayout(layout io.Layout, frame []byte) map[string]interface{} {
-	return metric.Values(layout.Decode(frame))
+	return metrics.Values(layout.Decode(frame))
 }
 
 func assertFloat32(t *testing.T, data map[string]interface{}, key string, want float64) {
@@ -483,7 +483,7 @@ func TestJkBmsBtBinaryHandler(t *testing.T) {
 
 		gotInfo, ok := p.GetInfo()
 
-		if !ok || metric.Values(gotInfo)["device_model"] != "JK-BD6A20S10P" {
+		if !ok || metrics.Values(gotInfo)["device_model"] != "JK-BD6A20S10P" {
 			t.Errorf("got device info %v, %v", gotInfo, ok)
 		}
 
@@ -493,7 +493,7 @@ func TestJkBmsBtBinaryHandler(t *testing.T) {
 			t.Fatal("no cell data")
 		}
 
-		assertFloat32(t, metric.Values(gotCells), "battery_voltage", 53.692)
+		assertFloat32(t, metrics.Values(gotCells), "battery_voltage", 53.692)
 	})
 
 	t.Run("a record is taken once", func(t *testing.T) {
@@ -537,13 +537,13 @@ func TestJkBmsBtBinaryHandler(t *testing.T) {
 
 		feed(p, []byte(jk02_32sRecord))
 
-		metrics, ok := p.GetCellData()
+		cells, ok := p.GetCellData()
 
 		if !ok {
 			t.Fatal("no cell data")
 		}
 
-		data := metric.Values(metrics)
+		data := metrics.Values(cells)
 
 		assertFloat32(t, data, "cell_voltage_01", 3.126)
 
@@ -592,14 +592,14 @@ func TestJkBmsBtMetricsAreDescribed(t *testing.T) {
 				var ok bool
 
 				switch m.Type {
-				case metric.Counter, metric.Gauge:
+				case metrics.Counter, metrics.Gauge:
 					switch m.Value.(type) {
 					case float32, uint8, uint16, uint32, int16, int32:
 						ok = true
 					}
-				case metric.Bool:
+				case metrics.Bool:
 					_, ok = m.Value.(bool)
-				case metric.String:
+				case metrics.String:
 					_, ok = m.Value.(string)
 				}
 

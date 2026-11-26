@@ -3,14 +3,14 @@ package io
 import (
 	"testing"
 
-	"watch-power-bt/metric"
+	"watch-power-bt/metrics"
 )
 
 func TestLayoutDecode(t *testing.T) {
 
-	voltage := metric.NewGauge("voltage", "Voltage in V", "%.1f")
-	count := metric.NewCounter("count", "Number of cycles", "%d")
-	unused := metric.NewGauge("unused", "Never has a value", "%d")
+	voltage := metrics.NewGauge("voltage", "Voltage in V", "%.1f")
+	count := metrics.NewCounter("count", "Number of cycles", "%d")
+	unused := metrics.NewGauge("unused", "Never has a value", "%d")
 
 	noValue := func(_, _ []byte) (interface{}, bool) { return nil, false }
 

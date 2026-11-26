@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"watch-power-bt/metric"
+	"watch-power-bt/metrics"
 )
 
 func TestPoll(t *testing.T) {
@@ -18,14 +18,14 @@ func TestPoll(t *testing.T) {
 
 		reads := 0
 
-		read := func() ([]metric.Metric, error) {
+		read := func() ([]metrics.Metric, error) {
 			reads++
-			return []metric.Metric{{Def: metric.NewCounter("reads", "Number of reads", "%d"), Value: reads}}, nil
+			return []metrics.Metric{{Def: metrics.NewCounter("reads", "Number of reads", "%d"), Value: reads}}, nil
 		}
 
 		var emitted []interface{}
 
-		err := Poll(ctx, read, time.Millisecond, func(metrics []metric.Metric) {
+		err := Poll(ctx, read, time.Millisecond, func(metrics []metrics.Metric) {
 
 			emitted = append(emitted, metrics[0].Value)
 
@@ -47,9 +47,9 @@ func TestPoll(t *testing.T) {
 
 		failed := errors.New("not found")
 
-		read := func() ([]metric.Metric, error) { return nil, failed }
+		read := func() ([]metrics.Metric, error) { return nil, failed }
 
-		err := Poll(context.Background(), read, time.Millisecond, func([]metric.Metric) {
+		err := Poll(context.Background(), read, time.Millisecond, func([]metrics.Metric) {
 			t.Error("nothing was read, nothing must be sent")
 		})
 
@@ -63,12 +63,12 @@ func TestPoll(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 
-		read := func() ([]metric.Metric, error) {
+		read := func() ([]metrics.Metric, error) {
 			t.Error("the device must not be read")
 			return nil, nil
 		}
 
-		if err := Poll(ctx, read, time.Millisecond, func([]metric.Metric) {}); err != nil {
+		if err := Poll(ctx, read, time.Millisecond, func([]metrics.Metric) {}); err != nil {
 			t.Error(err)
 		}
 	})
@@ -77,12 +77,12 @@ func TestPoll(t *testing.T) {
 
 		ctx, cancel := context.WithCancel(context.Background())
 
-		read := func() ([]metric.Metric, error) {
+		read := func() ([]metrics.Metric, error) {
 			cancel()
 			return nil, context.Canceled
 		}
 
-		if err := Poll(ctx, read, time.Millisecond, func([]metric.Metric) {
+		if err := Poll(ctx, read, time.Millisecond, func([]metrics.Metric) {
 			t.Error("nothing must be sent")
 		}); err != nil {
 			t.Error(err)

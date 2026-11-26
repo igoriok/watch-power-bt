@@ -4,19 +4,19 @@ import (
 	"bytes"
 	"testing"
 
-	"watch-power-bt/metric"
+	"watch-power-bt/metrics"
 )
 
 func TestRawOutputWrite(t *testing.T) {
 
 	var buf bytes.Buffer
 
-	metrics := []metric.Metric{
-		{Def: metric.NewString("mode", "Work mode"), Value: "L"},
-		{Def: metric.NewGauge("battery_voltage", "Battery voltage in V", "%.1f"), Value: float32(53.692)},
-		{Def: metric.NewCounter("cycle_count", "Number of cycles", "%d"), Value: uint32(3)},
-		{Def: metric.NewGauge("battery_percent", "State of charge in %", "%d"), Value: uint8(99)},
-		{Def: metric.NewBool("charging_enabled", "Charging is allowed"), Value: true},
+	metrics := []metrics.Metric{
+		{Def: metrics.NewString("mode", "Work mode"), Value: "L"},
+		{Def: metrics.NewGauge("battery_voltage", "Battery voltage in V", "%.1f"), Value: float32(53.692)},
+		{Def: metrics.NewCounter("cycle_count", "Number of cycles", "%d"), Value: uint32(3)},
+		{Def: metrics.NewGauge("battery_percent", "State of charge in %", "%d"), Value: uint8(99)},
+		{Def: metrics.NewBool("charging_enabled", "Charging is allowed"), Value: true},
 	}
 
 	err := NewRawOutput(&buf).Write(metrics)

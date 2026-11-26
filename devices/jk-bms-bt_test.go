@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 	"watch-power-bt/conf"
-	"watch-power-bt/metric"
+	"watch-power-bt/metrics"
 	"watch-power-bt/proto"
 )
 
@@ -188,7 +188,7 @@ func TestJkBmsBtConnStreamCellData(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	info := []metric.Metric{{Def: metric.NewString("device_model", "Model of the BMS"), Value: "JK-BMS"}}
+	info := []metrics.Metric{{Def: metrics.NewString("device_model", "Model of the BMS"), Value: "JK-BMS"}}
 
 	// newConn has the records waiting. The stream ends when they are used up, after the cell data timeout.
 	newConn := func(interval time.Duration, records ...[]byte) *jkBmsBtConn {
@@ -206,12 +206,12 @@ func TestJkBmsBtConnStreamCellData(t *testing.T) {
 		return conn
 	}
 
-	counters := func(emitted [][]metric.Metric) []interface{} {
+	counters := func(emitted [][]metrics.Metric) []interface{} {
 
 		var got []interface{}
 
-		for _, metrics := range emitted {
-			got = append(got, metric.Values(metrics)["record_counter"])
+		for _, list := range emitted {
+			got = append(got, metrics.Values(list)["record_counter"])
 		}
 
 		return got
@@ -221,9 +221,9 @@ func TestJkBmsBtConnStreamCellData(t *testing.T) {
 
 		conn := newConn(0, jkBmsBtCellRecord(1), jkBmsBtCellRecord(2), jkBmsBtCellRecord(3))
 
-		var emitted [][]metric.Metric
+		var emitted [][]metrics.Metric
 
-		err := conn.streamCellData(context.Background(), info, func(metrics []metric.Metric) {
+		err := conn.streamCellData(context.Background(), info, func(metrics []metrics.Metric) {
 			emitted = append(emitted, metrics)
 		})
 
@@ -246,9 +246,9 @@ func TestJkBmsBtConnStreamCellData(t *testing.T) {
 
 		conn := newConn(time.Hour, jkBmsBtCellRecord(1), jkBmsBtCellRecord(2), jkBmsBtCellRecord(3))
 
-		var emitted [][]metric.Metric
+		var emitted [][]metrics.Metric
 
-		_ = conn.streamCellData(context.Background(), info, func(metrics []metric.Metric) {
+		_ = conn.streamCellData(context.Background(), info, func(metrics []metrics.Metric) {
 			emitted = append(emitted, metrics)
 		})
 
@@ -263,9 +263,9 @@ func TestJkBmsBtConnStreamCellData(t *testing.T) {
 
 		conn := newConn(0, record[:20], record[20:])
 
-		var emitted [][]metric.Metric
+		var emitted [][]metrics.Metric
 
-		_ = conn.streamCellData(context.Background(), info, func(metrics []metric.Metric) {
+		_ = conn.streamCellData(context.Background(), info, func(metrics []metrics.Metric) {
 			emitted = append(emitted, metrics)
 		})
 
@@ -281,7 +281,7 @@ func TestJkBmsBtConnStreamCellData(t *testing.T) {
 
 		conn := newConn(0)
 
-		err := conn.streamCellData(ctx, info, func([]metric.Metric) {
+		err := conn.streamCellData(ctx, info, func([]metrics.Metric) {
 			t.Error("nothing must be sent")
 		})
 
@@ -334,7 +334,7 @@ func TestJkBmsBtConnReceive(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		if metric.Values(data)["device_model"] != "JK-BMS" {
+		if metrics.Values(data)["device_model"] != "JK-BMS" {
 			t.Errorf("got %v", data)
 		}
 

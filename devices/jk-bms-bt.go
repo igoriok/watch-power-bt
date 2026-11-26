@@ -10,7 +10,7 @@ import (
 
 	"watch-power-bt/conf"
 	"watch-power-bt/io"
-	"watch-power-bt/metric"
+	"watch-power-bt/metrics"
 	"watch-power-bt/proto"
 
 	"tinygo.org/x/bluetooth"
@@ -68,7 +68,7 @@ func NewJkBmsBtDevice(cfg conf.JkBmsBtConf) (Device, error) {
 }
 
 // Read connects, reads the device info and the cell data once and disconnects.
-func (j *jkBmsBtDevice) Read() ([]metric.Metric, error) {
+func (j *jkBmsBtDevice) Read() ([]metrics.Metric, error) {
 
 	ctx := context.Background()
 
@@ -85,7 +85,7 @@ func (j *jkBmsBtDevice) Read() ([]metric.Metric, error) {
 
 // Stream connects and sends the device info together with the cell data records that the BMS keeps
 // sending, at most one per interval, until ctx is done or the connection fails.
-func (j *jkBmsBtDevice) Stream(ctx context.Context, emit func([]metric.Metric)) error {
+func (j *jkBmsBtDevice) Stream(ctx context.Context, emit func([]metrics.Metric)) error {
 
 	conn, err := jkBmsBtConnect(ctx, j.conf, j.layout)
 
@@ -236,7 +236,7 @@ func (conn *jkBmsBtConn) startNotifications(ctx context.Context) error {
 }
 
 // read reads the device info and the cell data once.
-func (conn *jkBmsBtConn) read(ctx context.Context) ([]metric.Metric, error) {
+func (conn *jkBmsBtConn) read(ctx context.Context) ([]metrics.Metric, error) {
 
 	info, err := conn.readDeviceInfo(ctx)
 
@@ -255,7 +255,7 @@ func (conn *jkBmsBtConn) read(ctx context.Context) ([]metric.Metric, error) {
 
 // readDeviceInfo asks the BMS for the device info record and waits for it. The BMS only answers
 // cell data requests after it has been asked for its device info.
-func (conn *jkBmsBtConn) readDeviceInfo(ctx context.Context) ([]metric.Metric, error) {
+func (conn *jkBmsBtConn) readDeviceInfo(ctx context.Context) ([]metrics.Metric, error) {
 
 	jkBmsBtLog.Print("Requesting device info...")
 
@@ -269,7 +269,7 @@ func (conn *jkBmsBtConn) readDeviceInfo(ctx context.Context) ([]metric.Metric, e
 }
 
 // readCellData asks the BMS for the cell data record and waits for it.
-func (conn *jkBmsBtConn) readCellData(ctx context.Context) ([]metric.Metric, error) {
+func (conn *jkBmsBtConn) readCellData(ctx context.Context) ([]metrics.Metric, error) {
 
 	err := conn.requestCellData()
 
@@ -293,7 +293,7 @@ func (conn *jkBmsBtConn) requestCellData() error {
 
 // stream reads the device info once, the BMS keeps sending the same, and then sends it together with
 // every cell data record.
-func (conn *jkBmsBtConn) stream(ctx context.Context, emit func([]metric.Metric)) error {
+func (conn *jkBmsBtConn) stream(ctx context.Context, emit func([]metrics.Metric)) error {
 
 	info, err := conn.readDeviceInfo(ctx)
 
@@ -315,7 +315,7 @@ func (conn *jkBmsBtConn) stream(ctx context.Context, emit func([]metric.Metric))
 // A record that arrives less than the interval after the one that was sent last is skipped. It returns
 // the error of receive, which is a timeout when the BMS stays silent for the cell data timeout, so
 // that the caller connects again.
-func (conn *jkBmsBtConn) streamCellData(ctx context.Context, info []metric.Metric, emit func([]metric.Metric)) error {
+func (conn *jkBmsBtConn) streamCellData(ctx context.Context, info []metrics.Metric, emit func([]metrics.Metric)) error {
 
 	var last time.Time
 
@@ -386,7 +386,7 @@ func (conn *jkBmsBtConn) send(command []byte) error {
 
 // receive passes the notifications to the binary handler until take returns data.
 // what names the data in the log and the errors.
-func (conn *jkBmsBtConn) receive(ctx context.Context, what string, wait time.Duration, take func() ([]metric.Metric, bool)) ([]metric.Metric, error) {
+func (conn *jkBmsBtConn) receive(ctx context.Context, what string, wait time.Duration, take func() ([]metrics.Metric, bool)) ([]metrics.Metric, error) {
 
 	timeout := time.NewTimer(wait)
 	defer timeout.Stop()

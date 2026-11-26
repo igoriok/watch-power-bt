@@ -5,18 +5,18 @@ import (
 	"fmt"
 
 	"watch-power-bt/conf"
-	"watch-power-bt/metric"
+	"watch-power-bt/metrics"
 )
 
 // Device is a device that can be read.
 type Device interface {
 	// Read reads the device once and returns its metrics.
-	Read() ([]metric.Metric, error)
+	Read() ([]metrics.Metric, error)
 
 	// Stream sends the metrics of the device to emit every time it has new ones, at most once per
 	// the interval of its configuration. It returns nil when ctx is done and the error when the stream
 	// fails, in which case the caller starts it again.
-	Stream(ctx context.Context, emit func([]metric.Metric)) error
+	Stream(ctx context.Context, emit func([]metrics.Metric)) error
 }
 
 // New creates the device that the configuration is of.

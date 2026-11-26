@@ -8,7 +8,7 @@ import (
 	"strings"
 	"watch-power-bt/conf"
 	"watch-power-bt/devices"
-	"watch-power-bt/metric"
+	"watch-power-bt/metrics"
 	"watch-power-bt/output"
 
 	"github.com/spf13/cobra"
@@ -103,11 +103,11 @@ func printDevices(writer io.Writer, devs []namedDevice) error {
 }
 
 // prefixNames returns the metrics with the name of the device in front of every name.
-func prefixNames(device string, metrics []metric.Metric) []metric.Metric {
+func prefixNames(device string, list []metrics.Metric) []metrics.Metric {
 
-	prefixed := make([]metric.Metric, len(metrics))
+	prefixed := make([]metrics.Metric, len(list))
 
-	for i, m := range metrics {
+	for i, m := range list {
 		m.Name = device + "_" + m.Name
 		prefixed[i] = m
 	}

@@ -1,5 +1,5 @@
-// Package metric describes the values that the devices report.
-package metric
+// Package metrics describes the values that the devices report.
+package metrics
 
 import "fmt"
 

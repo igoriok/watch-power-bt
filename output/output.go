@@ -1,7 +1,7 @@
 package output
 
-import "watch-power-bt/metric"
+import "watch-power-bt/metrics"
 
 type Output interface {
-	Write(metrics []metric.Metric) error
+	Write(metrics []metrics.Metric) error
 }

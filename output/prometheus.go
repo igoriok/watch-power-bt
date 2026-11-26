@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"watch-power-bt/metric"
+	"watch-power-bt/metrics"
 )
 
 // PrometheusOutput collects the metrics of any number of devices and writes them in the Prometheus text
@@ -41,18 +41,18 @@ func NewPrometheusOutput(writer io.Writer) *PrometheusOutput {
 
 // Add adds the device as up and every metric of type Counter, Gauge and Bool. A Bool is 1 or 0.
 // A String is not a number, so it is not a Prometheus metric and is left out.
-func (p *PrometheusOutput) Add(deviceType, device string, metrics []metric.Metric) {
+func (p *PrometheusOutput) Add(deviceType, device string, list []metrics.Metric) {
 
 	p.add(deviceType, device, "up", "Whether the device could be read", "gauge", "1")
 
-	for _, m := range metrics {
+	for _, m := range list {
 
 		var kind string
 
 		switch m.Type {
-		case metric.Counter:
+		case metrics.Counter:
 			kind = "counter"
-		case metric.Gauge, metric.Bool:
+		case metrics.Gauge, metrics.Bool:
 			kind = "gauge"
 		default:
 			continue

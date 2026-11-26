@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"watch-power-bt/conf"
-	"watch-power-bt/metric"
+	"watch-power-bt/metrics"
 	"watch-power-bt/proto"
 )
 
@@ -258,13 +258,13 @@ func TestSolarmanDeviceRead(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	metrics, err := device.Read()
+	read, err := device.Read()
 
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	values := metric.Values(metrics)
+	values := metrics.Values(read)
 
 	if got := values["battery_voltage"]; got != float32(53.28) {
 		t.Errorf("battery_voltage: got %v", got)
@@ -308,7 +308,7 @@ func TestSolarmanDeviceRead(t *testing.T) {
 	}
 
 	// The metrics are described like the metrics of the other devices.
-	for _, m := range metrics {
+	for _, m := range read {
 		if m.Name == "" || m.Description == "" || m.Type == 0 || m.Format == "" {
 			t.Errorf("the metric %+v is not fully described", m.Def)
 		}
@@ -325,13 +325,13 @@ func TestSolarmanDeviceReadMisbehavingLogger(t *testing.T) {
 
 		device, _ := NewSolarmanDevice(logger.config())
 
-		metrics, err := device.Read()
+		read, err := device.Read()
 
 		if err != nil {
 			t.Fatal(err)
 		}
 
-		if got := metric.Values(metrics)["battery_percent"]; got != uint16(55) {
+		if got := metrics.Values(read)["battery_percent"]; got != uint16(55) {
 			t.Errorf("battery_percent: got %v", got)
 		}
 
@@ -355,13 +355,13 @@ func TestSolarmanDeviceReadMisbehavingLogger(t *testing.T) {
 
 		device, _ := NewSolarmanDevice(logger.config())
 
-		metrics, err := device.Read()
+		read, err := device.Read()
 
 		if err != nil {
 			t.Fatal(err)
 		}
 
-		if got := metric.Values(metrics)["battery_percent"]; got != uint16(77) {
+		if got := metrics.Values(read)["battery_percent"]; got != uint16(77) {
 			t.Errorf("battery_percent: got %v", got)
 		}
 	})
@@ -425,7 +425,7 @@ func TestSolarmanDeviceReadMisbehavingLogger(t *testing.T) {
 func TestSolarmanDeviceStream(t *testing.T) {
 
 	// stream collects the number of emits that it is told to and stops.
-	stream := func(t *testing.T, cfg conf.SolarmanConf, emits int) [][]metric.Metric {
+	stream := func(t *testing.T, cfg conf.SolarmanConf, emits int) [][]metrics.Metric {
 		t.Helper()
 
 		device, err := NewSolarmanDevice(cfg)
@@ -437,9 +437,9 @@ func TestSolarmanDeviceStream(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 
-		var emitted [][]metric.Metric
+		var emitted [][]metrics.Metric
 
-		err = device.Stream(ctx, func(metrics []metric.Metric) {
+		err = device.Stream(ctx, func(metrics []metrics.Metric) {
 
 			emitted = append(emitted, metrics)
 
@@ -507,7 +507,7 @@ func TestSolarmanDeviceStream(t *testing.T) {
 
 		device, _ := NewSolarmanDevice(cfg)
 
-		err := device.Stream(context.Background(), func([]metric.Metric) {
+		err := device.Stream(context.Background(), func([]metrics.Metric) {
 			t.Error("nothing was read")
 		})
 
@@ -535,7 +535,7 @@ func TestSolarmanDeviceStream(t *testing.T) {
 			done := make(chan error, 1)
 
 			go func() {
-				done <- device.Stream(ctx, func([]metric.Metric) {})
+				done <- device.Stream(ctx, func([]metrics.Metric) {})
 			}()
 
 			// Wait until the request has been sent, so that the stream is waiting for the answer.
@@ -732,13 +732,13 @@ func TestSolarmanModels(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		metrics, err := device.Read()
+		read, err := device.Read()
 
 		if err != nil {
 			t.Fatal(err)
 		}
 
-		return metric.Values(metrics)
+		return metrics.Values(read)
 	}
 
 	t.Run("the SG01LP1 keeps the grid import in the registers 78 and 79", func(t *testing.T) {
@@ -870,13 +870,13 @@ func TestSolarmanOptionalBlock(t *testing.T) {
 
 		device, _ := NewSolarmanDevice(logger.config())
 
-		metrics, err := device.Read()
+		read, err := device.Read()
 
 		if err != nil {
 			t.Fatal(err)
 		}
 
-		values := metric.Values(metrics)
+		values := metrics.Values(read)
 
 		if got := values["battery_percent"]; got != uint16(55) {
 			t.Errorf("battery_percent: got %v", got)
@@ -896,13 +896,13 @@ func TestSolarmanOptionalBlock(t *testing.T) {
 
 		device, _ := NewSolarmanDevice(logger.config())
 
-		metrics, err := device.Read()
+		read, err := device.Read()
 
 		if err != nil {
 			t.Fatal(err)
 		}
 
-		values := metric.Values(metrics)
+		values := metrics.Values(read)
 
 		if got := values["bms_charge_voltage"]; got != float32(58) {
 			t.Errorf("bms_charge_voltage: got %v", got)
@@ -954,13 +954,13 @@ func TestSolarmanOptionalBlock(t *testing.T) {
 
 		device, _ := NewSolarmanDevice(cfg)
 
-		metrics, err := device.Read()
+		read, err := device.Read()
 
 		if err != nil {
 			t.Fatal(err)
 		}
 
-		for name := range metric.Values(metrics) {
+		for name := range metrics.Values(read) {
 			if strings.HasPrefix(name, "bms_") {
 				t.Errorf("got %s, the registers were not to be read", name)
 			}
@@ -1012,7 +1012,7 @@ func TestSolarmanMaxRegisters(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	metrics, err := device.Read()
+	read, err := device.Read()
 
 	if err != nil {
 		t.Fatal(err)
@@ -1029,7 +1029,7 @@ func TestSolarmanMaxRegisters(t *testing.T) {
 	}
 
 	// What is read with several requests is put together again.
-	values := metric.Values(metrics)
+	values := metrics.Values(read)
 
 	if got := values["total_pv_energy"]; got != float32(12345.6) {
 		t.Errorf("total_pv_energy: got %v", got)

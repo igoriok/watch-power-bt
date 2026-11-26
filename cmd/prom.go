@@ -13,7 +13,7 @@ import (
 	"time"
 	"watch-power-bt/conf"
 	"watch-power-bt/devices"
-	"watch-power-bt/metric"
+	"watch-power-bt/metrics"
 	"watch-power-bt/output"
 
 	"github.com/spf13/cobra"
@@ -72,7 +72,7 @@ func runProm(cmd *cobra.Command, args []string) error {
 	defer stop()
 
 	// Every device streams into the collector, the scrapes only read what it has.
-	values := metric.NewCollector()
+	values := metrics.NewCollector()
 
 	var streams sync.WaitGroup
 
@@ -159,7 +159,7 @@ func newPromDevices(configured conf.DevicesConf) ([]namedDevice, error) {
 // promHandler serves the latest metrics of the devices on /metrics, with the device type as the prefix of
 // the metrics and the device name as the label "device". It does not wait for a device. A device that
 // sent nothing yet, or nothing for staleAfter, is reported as not up and does not affect the others.
-func promHandler(devs []namedDevice, values *metric.Collector, staleAfter time.Duration) http.Handler {
+func promHandler(devs []namedDevice, values *metrics.Collector, staleAfter time.Duration) http.Handler {
 
 	mux := http.NewServeMux()
 

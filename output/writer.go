@@ -5,7 +5,7 @@ import (
 	"io"
 	"text/tabwriter"
 
-	"watch-power-bt/metric"
+	"watch-power-bt/metrics"
 )
 
 var workMode map[string]string = map[string]string{
@@ -63,9 +63,9 @@ func NewWriterOuput(writer io.Writer) Output {
 	}
 }
 
-func (screen *writerOutput) Write(metrics []metric.Metric) error {
+func (screen *writerOutput) Write(list []metrics.Metric) error {
 
-	data := metric.Values(metrics)
+	data := metrics.Values(list)
 
 	w := tabwriter.NewWriter(screen.writer, 1, 1, 1, ' ', 0)
 

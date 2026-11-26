@@ -5,7 +5,7 @@ import (
 	"encoding/binary"
 	"strings"
 
-	"watch-power-bt/metric"
+	"watch-power-bt/metrics"
 )
 
 // Segment is a field of a record: the Size bytes at Offset, read by Reader and reported as the metric
@@ -14,11 +14,11 @@ type Segment struct {
 	Offset int
 	Size   int
 	Reader SegmentReader
-	Metric metric.Def
+	Metric metrics.Def
 }
 
 // NewSegment returns the segment of the given field.
-func NewSegment(offset, size int, reader SegmentReader, def metric.Def) Segment {
+func NewSegment(offset, size int, reader SegmentReader, def metrics.Def) Segment {
 	return Segment{Offset: offset, Size: size, Reader: reader, Metric: def}
 }
 
@@ -27,20 +27,20 @@ type Layout []Segment
 
 // Decode returns the metric of every segment of the record, in the order of the layout. A segment
 // whose reader reports that there is no value is left out.
-func (l Layout) Decode(frame []byte) []metric.Metric {
+func (l Layout) Decode(frame []byte) []metrics.Metric {
 
-	metrics := make([]metric.Metric, 0, len(l))
+	decoded := make([]metrics.Metric, 0, len(l))
 
 	for _, s := range l {
 
 		value, ok := s.Reader(frame, frame[s.Offset:s.Offset+s.Size])
 
 		if ok {
-			metrics = append(metrics, metric.Metric{Def: s.Metric, Value: value})
+			decoded = append(decoded, metrics.Metric{Def: s.Metric, Value: value})
 		}
 	}
 
-	return metrics
+	return decoded
 }
 
 // SegmentReader reads the value of a segment from its bytes. raw is the segment, frame is the whole

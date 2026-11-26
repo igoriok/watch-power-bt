@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"watch-power-bt/io"
-	"watch-power-bt/metric"
+	"watch-power-bt/metrics"
 )
 
 // The binary format of the JK BMS protocol. The Bluetooth side is in devices/jk-bms-bt-conn.go.
@@ -81,35 +81,35 @@ var jkErrorNames = [32]string{
 // (offset 62, 16 bytes), the passcode (97, 5 bytes) and the setup passcode (118, 16 bytes), they are
 // credentials of the BMS and are deliberately not decoded.
 var jkInfoLayout = io.Layout{
-	io.NewSegment(6, 16, io.String, metric.NewString("device_model", "Model of the BMS")),
-	io.NewSegment(22, 8, io.String, metric.NewString("hardware_version", "Hardware version of the BMS")),
-	io.NewSegment(30, 8, io.String, metric.NewString("software_version", "Software version of the BMS")),
-	io.NewSegment(38, 4, io.UInt32, metric.NewCounter("device_uptime", "Time that the BMS has been running", "%d s")),
-	io.NewSegment(42, 4, io.UInt32, metric.NewCounter("power_on_times", "How many times the BMS was powered on", "%d")),
-	io.NewSegment(46, 16, io.String, metric.NewString("device_name", "Name of the BMS")),
-	io.NewSegment(78, 8, io.String, metric.NewString("manufacturing_date", "Manufacturing date of the BMS")),
-	io.NewSegment(86, 11, io.String, metric.NewString("serial_number", "Serial number of the BMS")),
-	io.NewSegment(102, 16, io.String, metric.NewString("user_data", "User data stored in the BMS")),
+	io.NewSegment(6, 16, io.String, metrics.NewString("device_model", "Model of the BMS")),
+	io.NewSegment(22, 8, io.String, metrics.NewString("hardware_version", "Hardware version of the BMS")),
+	io.NewSegment(30, 8, io.String, metrics.NewString("software_version", "Software version of the BMS")),
+	io.NewSegment(38, 4, io.UInt32, metrics.NewCounter("device_uptime", "Time that the BMS has been running", "%d s")),
+	io.NewSegment(42, 4, io.UInt32, metrics.NewCounter("power_on_times", "How many times the BMS was powered on", "%d")),
+	io.NewSegment(46, 16, io.String, metrics.NewString("device_name", "Name of the BMS")),
+	io.NewSegment(78, 8, io.String, metrics.NewString("manufacturing_date", "Manufacturing date of the BMS")),
+	io.NewSegment(86, 11, io.String, metrics.NewString("serial_number", "Serial number of the BMS")),
+	io.NewSegment(102, 16, io.String, metrics.NewString("user_data", "User data stored in the BMS")),
 }
 
 // The metrics that the cell data records of both layouts have, only at different offsets.
 var (
-	jkRecordCounter    = metric.NewGauge("record_counter", "Counter of the cell data records, wraps around at 255", "%d")
-	jkAverageCellVolt  = metric.NewGauge("average_cell_voltage", "Average voltage of the cells", "%.3f V")
-	jkDeltaCellVolt    = metric.NewGauge("delta_cell_voltage", "Difference between the highest and the lowest cell voltage", "%.3f V")
-	jkBatteryVoltage   = metric.NewGauge("battery_voltage", "Voltage of the battery", "%.3f V")
-	jkBatteryPower     = metric.NewGauge("battery_power", "Power of the battery, negative while discharging", "%.1f W")
-	jkBatteryCurrent   = metric.NewGauge("battery_current", "Current of the battery, negative while discharging", "%.3f A")
-	jkBatteryTemp1     = metric.NewGauge("battery_temperature_1", "Temperature of the first probe", "%.1f °C")
-	jkBatteryTemp2     = metric.NewGauge("battery_temperature_2", "Temperature of the second probe", "%.1f °C")
-	jkMosTemperature   = metric.NewGauge("mos_temperature", "Temperature of the MOSFETs", "%.1f °C")
-	jkBatteryPercent   = metric.NewGauge("battery_percent", "State of charge", "%d %%")
-	jkCapacityRemain   = metric.NewGauge("capacity_remaining", "Remaining capacity", "%.3f Ah")
-	jkNominalCapacity  = metric.NewGauge("nominal_capacity", "Nominal capacity", "%.3f Ah")
-	jkCycleCount       = metric.NewCounter("cycle_count", "Number of charging cycles", "%d")
-	jkCycleCapacity    = metric.NewCounter("cycle_capacity", "Total capacity of the charging cycles", "%.3f Ah")
-	jkUptime           = metric.NewCounter("uptime", "Time that the BMS has been running", "%d s")
-	jkBalancingCurrent = metric.NewGauge("balance_current", "Current of the balancer", "%.3f A")
+	jkRecordCounter    = metrics.NewGauge("record_counter", "Counter of the cell data records, wraps around at 255", "%d")
+	jkAverageCellVolt  = metrics.NewGauge("average_cell_voltage", "Average voltage of the cells", "%.3f V")
+	jkDeltaCellVolt    = metrics.NewGauge("delta_cell_voltage", "Difference between the highest and the lowest cell voltage", "%.3f V")
+	jkBatteryVoltage   = metrics.NewGauge("battery_voltage", "Voltage of the battery", "%.3f V")
+	jkBatteryPower     = metrics.NewGauge("battery_power", "Power of the battery, negative while discharging", "%.1f W")
+	jkBatteryCurrent   = metrics.NewGauge("battery_current", "Current of the battery, negative while discharging", "%.3f A")
+	jkBatteryTemp1     = metrics.NewGauge("battery_temperature_1", "Temperature of the first probe", "%.1f °C")
+	jkBatteryTemp2     = metrics.NewGauge("battery_temperature_2", "Temperature of the second probe", "%.1f °C")
+	jkMosTemperature   = metrics.NewGauge("mos_temperature", "Temperature of the MOSFETs", "%.1f °C")
+	jkBatteryPercent   = metrics.NewGauge("battery_percent", "State of charge", "%d %%")
+	jkCapacityRemain   = metrics.NewGauge("capacity_remaining", "Remaining capacity", "%.3f Ah")
+	jkNominalCapacity  = metrics.NewGauge("nominal_capacity", "Nominal capacity", "%.3f Ah")
+	jkCycleCount       = metrics.NewCounter("cycle_count", "Number of charging cycles", "%d")
+	jkCycleCapacity    = metrics.NewCounter("cycle_capacity", "Total capacity of the charging cycles", "%.3f Ah")
+	jkUptime           = metrics.NewCounter("uptime", "Time that the BMS has been running", "%d s")
+	jkBalancingCurrent = metrics.NewGauge("balance_current", "Current of the balancer", "%.3f A")
 )
 
 // jk02_24sLayout is the layout of a cell data record of a BMS with up to 24 cells.
@@ -117,7 +117,7 @@ var jk02_24sLayout = slices.Concat(jkBmsBtCellSegments(24, 6, 64), jkBmsBtStatus
 	io.NewSegment(5, 1, io.UInt8, jkRecordCounter),
 	io.NewSegment(58, 2, io.Int16Div(1000), jkAverageCellVolt),
 	io.NewSegment(60, 2, io.Int16Div(1000), jkDeltaCellVolt),
-	io.NewSegment(62, 2, io.Int16Div(1000), metric.NewGauge("balancer_current", "Current of the balancer", "%.3f A")),
+	io.NewSegment(62, 2, io.Int16Div(1000), metrics.NewGauge("balancer_current", "Current of the balancer", "%.3f A")),
 	io.NewSegment(118, 4, io.UInt32Div(1000), jkBatteryVoltage),
 	io.NewSegment(122, 4, jkBmsBtPower(118, 126), jkBatteryPower),
 	io.NewSegment(126, 4, io.Int32Div(1000), jkBatteryCurrent),
@@ -199,7 +199,7 @@ func (p *JkBmsBtBinaryHandler) Push(data []byte) []byte {
 }
 
 // GetInfo decodes the first received device info record and drops the older records.
-func (p *JkBmsBtBinaryHandler) GetInfo() ([]metric.Metric, bool) {
+func (p *JkBmsBtBinaryHandler) GetInfo() ([]metrics.Metric, bool) {
 
 	frame, ok := p.take(jkRecordInfo)
 
@@ -211,7 +211,7 @@ func (p *JkBmsBtBinaryHandler) GetInfo() ([]metric.Metric, bool) {
 }
 
 // GetCellData decodes the first received cell data record and drops the older records.
-func (p *JkBmsBtBinaryHandler) GetCellData() ([]metric.Metric, bool) {
+func (p *JkBmsBtBinaryHandler) GetCellData() ([]metrics.Metric, bool) {
 
 	frame, ok := p.take(jkRecordCellData)
 
@@ -318,9 +318,9 @@ func jkBmsBtCellSegments(cells, voltageOffset, resistanceOffset int) io.Layout {
 
 		segments = append(segments,
 			io.NewSegment(voltage, 2, jkBmsBtCellVoltage,
-				metric.NewGauge(fmt.Sprintf("cell_voltage_%02d", i+1), fmt.Sprintf("Voltage of cell %d", i+1), "%.3f V")),
+				metrics.NewGauge(fmt.Sprintf("cell_voltage_%02d", i+1), fmt.Sprintf("Voltage of cell %d", i+1), "%.3f V")),
 			io.NewSegment(resistanceOffset+i*2, 2, jkBmsBtCellResistance(voltage),
-				metric.NewGauge(fmt.Sprintf("cell_resistance_%02d", i+1), fmt.Sprintf("Wire resistance of cell %d", i+1), "%.3f Ω")),
+				metrics.NewGauge(fmt.Sprintf("cell_resistance_%02d", i+1), fmt.Sprintf("Wire resistance of cell %d", i+1), "%.3f Ω")),
 		)
 	}
 
@@ -357,14 +357,14 @@ func jkBmsBtCellResistance(voltageOffset int) io.SegmentReader {
 func jkBmsBtStatusSegments(shift, errorsOffset, errorsSize int) io.Layout {
 
 	return io.Layout{
-		io.NewSegment(errorsOffset, errorsSize, jkBmsBtErrorsBitmask, metric.NewGauge("errors_bitmask", "Bitmask of the errors of the BMS, one bit per error", "0x%x")),
-		io.NewSegment(errorsOffset, errorsSize, jkBmsBtErrors, metric.NewString("errors", "Errors of the BMS, separated by commas, empty if there are none")),
-		io.NewSegment(140+shift, 1, io.UInt8, metric.NewGauge("balancing_action", "What the balancer does: 0 off, 1 charging, 2 discharging", "%d")),
-		io.NewSegment(158+shift, 1, io.UInt8, metric.NewGauge("battery_health", "State of health", "%d %%")),
-		io.NewSegment(159+shift, 1, io.Bool, metric.NewBool("precharging_enabled", "Precharging is on")),
-		io.NewSegment(166+shift, 1, io.Bool, metric.NewBool("charging_enabled", "The charging MOSFET is on, so the battery can be charged")),
-		io.NewSegment(167+shift, 1, io.Bool, metric.NewBool("discharging_enabled", "The discharging MOSFET is on, so the battery can be discharged")),
-		io.NewSegment(183+shift, 1, io.Bool, metric.NewBool("heating", "Heating is on")),
+		io.NewSegment(errorsOffset, errorsSize, jkBmsBtErrorsBitmask, metrics.NewGauge("errors_bitmask", "Bitmask of the errors of the BMS, one bit per error", "0x%x")),
+		io.NewSegment(errorsOffset, errorsSize, jkBmsBtErrors, metrics.NewString("errors", "Errors of the BMS, separated by commas, empty if there are none")),
+		io.NewSegment(140+shift, 1, io.UInt8, metrics.NewGauge("balancing_action", "What the balancer does: 0 off, 1 charging, 2 discharging", "%d")),
+		io.NewSegment(158+shift, 1, io.UInt8, metrics.NewGauge("battery_health", "State of health", "%d %%")),
+		io.NewSegment(159+shift, 1, io.Bool, metrics.NewBool("precharging_enabled", "Precharging is on")),
+		io.NewSegment(166+shift, 1, io.Bool, metrics.NewBool("charging_enabled", "The charging MOSFET is on, so the battery can be charged")),
+		io.NewSegment(167+shift, 1, io.Bool, metrics.NewBool("discharging_enabled", "The discharging MOSFET is on, so the battery can be discharged")),
+		io.NewSegment(183+shift, 1, io.Bool, metrics.NewBool("heating", "Heating is on")),
 	}
 }
 
