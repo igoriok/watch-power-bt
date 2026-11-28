@@ -139,14 +139,16 @@ func (j *jkBmsBtDevice) Read(ctx context.Context) ([]metrics.Metric, error) {
 
 	defer close(done)
 
-	handler := proto.NewJkBmsBtBinaryHandler(j.layout)
+	codec := proto.NewJkBmsBtCodec(j.layout)
+
+	var assembler proto.JkBmsBtFrameAssembler
 
 	// Ask for the device info, then for the cell data, and wait for the first record. The BMS stays silent too
 	// long when it does not send the device info within the info timeout, or the cell data within the cell data
 	// timeout from the request. This is the loop of Stream, which leaves after the first record.
 	j.logger.Debug("Requesting device info")
 
-	writer, err := j.sendCommand(chars, handler.InfoCommand())
+	writer, err := j.sendCommand(chars, codec.InfoCommand())
 
 	if err != nil {
 		return nil, err
@@ -178,52 +180,50 @@ func (j *jkBmsBtDevice) Read(ctx context.Context) ([]metrics.Metric, error) {
 			// Only the size is logged, never the data.
 			j.logger.Debug("Received a notification", "bytes", len(value))
 
-			handler.Push(value)
+			for _, frame := range assembler.Push(value) {
 
-			// Until the device info is there, only that is decoded.
-			if !haveInfo {
+				// Until the device info is there, only that is decoded.
+				if !haveInfo {
 
-				var ok bool
+					info, haveInfo = codec.DecodeInfo(frame)
 
-				info, ok = handler.GetInfo()
+					if !haveInfo {
+						continue
+					}
+
+					// The BMS sends cell data on its own, drop what arrived before the request for it. The loop is the
+					// only reader of values, so a receive after the check cannot block.
+					for len(values) > 0 {
+						<-values
+					}
+
+					assembler.Reset()
+
+					j.logger.Debug("Requesting cell data")
+
+					// One request is enough, after it the BMS goes on sending the cell data on its own.
+					_, err := j.sendCommand(chars, codec.CellDataCommand())
+
+					if err != nil {
+						return nil, err
+					}
+
+					waiting = "cell data"
+					timeout.Reset(j.conf.CellDataTimeout)
+
+					// The records after the info in this notification are older than the request.
+					break
+				}
+
+				cells, ok := codec.DecodeCellData(frame)
 
 				if !ok {
 					continue
 				}
 
-				haveInfo = true
-
-				// The BMS sends cell data on its own, drop what arrived before the request for it. The loop is the
-				// only reader of values, so a receive after the check cannot block.
-				for len(values) > 0 {
-					<-values
-				}
-
-				handler.Discard()
-
-				j.logger.Debug("Requesting cell data")
-
-				// One request is enough, after it the BMS goes on sending the cell data on its own.
-				_, err := j.sendCommand(chars, handler.CellDataCommand())
-
-				if err != nil {
-					return nil, err
-				}
-
-				waiting = "cell data"
-				timeout.Reset(j.conf.CellDataTimeout)
-
-				continue
+				// The first record is the result. Disconnecting is what the deferred functions do.
+				return slices.Concat(info, cells), nil
 			}
-
-			cells, ok := handler.GetCellData()
-
-			if !ok {
-				continue
-			}
-
-			// The first record is the result. Disconnecting is what the deferred functions do.
-			return slices.Concat(info, cells), nil
 
 		case <-timeout.C:
 			return nil, fmt.Errorf("timeout waiting for %s, received %d notifications (%d bytes) so far", waiting, notifications, received)
@@ -280,7 +280,9 @@ func (j *jkBmsBtDevice) Stream(ctx context.Context, emit func([]metrics.Metric))
 	values := make(chan []byte, jkNotificationBuffer)
 	done := make(chan struct{})
 
-	handler := proto.NewJkBmsBtBinaryHandler(j.layout)
+	codec := proto.NewJkBmsBtCodec(j.layout)
+
+	var assembler proto.JkBmsBtFrameAssembler
 
 	// The characteristics of the BMS. The older BLE module has one, the newer one has two with the same UUID: one
 	// that the commands are written to and one that sends the notifications. The library does not tell them
@@ -316,7 +318,7 @@ func (j *jkBmsBtDevice) Stream(ctx context.Context, emit func([]metrics.Metric))
 	// data timeout from the request and from every record.
 	j.logger.Debug("Requesting device info")
 
-	writer, err := j.sendCommand(chars, handler.InfoCommand())
+	writer, err := j.sendCommand(chars, codec.InfoCommand())
 
 	if err != nil {
 		return fail(err)
@@ -348,50 +350,45 @@ func (j *jkBmsBtDevice) Stream(ctx context.Context, emit func([]metrics.Metric))
 			// Only the size is logged, never the data.
 			j.logger.Debug("Received a notification", "bytes", len(value))
 
-			handler.Push(value)
+			for _, frame := range assembler.Push(value) {
 
-			// Until the device info is there, only that is decoded.
-			if !haveInfo {
+				// Until the device info is there, only that is decoded.
+				if !haveInfo {
 
-				var ok bool
+					info, haveInfo = codec.DecodeInfo(frame)
 
-				info, ok = handler.GetInfo()
+					if !haveInfo {
+						continue
+					}
+
+					// The BMS sends cell data on its own, drop what arrived before the request for it. The loop is the
+					// only reader of values, so a receive after the check cannot block.
+					for len(values) > 0 {
+						<-values
+					}
+
+					assembler.Reset()
+
+					j.logger.Debug("Requesting cell data")
+
+					// One request is enough, after it the BMS goes on sending the cell data on its own.
+					_, err := j.sendCommand(chars, codec.CellDataCommand())
+
+					if err != nil {
+						return fail(err)
+					}
+
+					waiting = "cell data"
+					timeout.Reset(j.conf.CellDataTimeout)
+
+					// The records after the info in this notification are older than the request.
+					break
+				}
+
+				cells, ok := codec.DecodeCellData(frame)
 
 				if !ok {
 					continue
-				}
-
-				haveInfo = true
-
-				// The BMS sends cell data on its own, drop what arrived before the request for it. The loop is the
-				// only reader of values, so a receive after the check cannot block.
-				for len(values) > 0 {
-					<-values
-				}
-
-				handler.Discard()
-
-				j.logger.Debug("Requesting cell data")
-
-				// One request is enough, after it the BMS goes on sending the cell data on its own.
-				_, err := j.sendCommand(chars, handler.CellDataCommand())
-
-				if err != nil {
-					return fail(err)
-				}
-
-				waiting = "cell data"
-				timeout.Reset(j.conf.CellDataTimeout)
-
-				continue
-			}
-
-			for {
-
-				cells, ok := handler.GetCellData()
-
-				if !ok {
-					break
 				}
 
 				timeout.Reset(j.conf.CellDataTimeout)

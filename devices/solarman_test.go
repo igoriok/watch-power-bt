@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"net"
 	"slices"
 	"strconv"
@@ -235,7 +236,8 @@ func (l *fakeLogger) config() conf.SolarmanConf {
 		Address: host,
 		Serial:  fakeSerial,
 		Port:    port,
-		Model:   solarmanModelDeyeSG03LP1,
+		// The tests read all the blocks, the ones of the battery management system too.
+		Model:   solarmanModelDeyeSG03LP1 + solarmanModelBMSSuffix,
 		Timeout: 2 * time.Second,
 	}
 }
@@ -473,6 +475,55 @@ func TestSolarmanDeviceReadMisbehavingLogger(t *testing.T) {
 			t.Errorf("got error %v, want one about the connection", err)
 		}
 	})
+}
+
+// The data of the battery management system is read by the models with the suffix "-bms" only.
+func TestSolarmanDeviceBMSModels(t *testing.T) {
+
+	for _, enabled := range []bool{false, true} {
+
+		t.Run(fmt.Sprintf("bms %v", enabled), func(t *testing.T) {
+
+			logger := newFakeLogger(t)
+			logger.registers[316] = 77
+
+			cfg := logger.config()
+			cfg.Model = solarmanModelDeyeSG03LP1
+
+			if enabled {
+				cfg.Model += solarmanModelBMSSuffix
+			}
+
+			device, err := NewSolarmanDevice(cfg, discardLog)
+
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			read, err := device.Read(context.Background())
+
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			_, got := metrics.Values(read)["bms_soc"]
+
+			if got != enabled {
+				t.Errorf("bms_soc present: %v, want %v", got, enabled)
+			}
+
+			// Four blocks without the battery management system, five with it.
+			want := int32(4)
+
+			if enabled {
+				want = 5
+			}
+
+			if requests := logger.requests.Load(); requests != want {
+				t.Errorf("got %d requests, want %d", requests, want)
+			}
+		})
+	}
 }
 
 // Every read connects and disconnects after it, so that the data logger is free for others in between.
@@ -893,7 +944,7 @@ func TestSolarmanResolveConf(t *testing.T) {
 		{"port too large", func(c *conf.SolarmanConf) { c.Port = 70000 }, "port"},
 		{"negative timeout", func(c *conf.SolarmanConf) { c.Timeout = -time.Second }, "timeout"},
 		{"negative interval", func(c *conf.SolarmanConf) { c.Interval = -time.Second }, "interval"},
-		{"no model", func(c *conf.SolarmanConf) { c.Model = "" }, "model is required, expected deye-sg01lp1, deye-sg02lp1, deye-sg03lp1, deye-sg05lp1"},
+		{"no model", func(c *conf.SolarmanConf) { c.Model = "" }, "model is required, expected deye-sg01lp1, deye-sg01lp1-bms, deye-sg02lp1, deye-sg02lp1-bms, deye-sg03lp1, deye-sg03lp1-bms, deye-sg05lp1, deye-sg05lp1-bms"},
 		{"unknown model", func(c *conf.SolarmanConf) { c.Model = "toaster" }, "deye-sg01lp1"},
 		{"negative max registers", func(c *conf.SolarmanConf) { c.MaxRegisters = -1 }, "max_registers"},
 		{"too many max registers", func(c *conf.SolarmanConf) { c.MaxRegisters = 126 }, "max_registers"},
@@ -1150,34 +1201,7 @@ func TestSolarmanModels(t *testing.T) {
 	})
 }
 
-func TestSolarmanOptionalBlock(t *testing.T) {
-
-	t.Run("an inverter without the data of the battery management system is still read", func(t *testing.T) {
-
-		logger := newFakeLogger(t)
-		logger.rejectFrom = 312
-		logger.registers[184] = 55
-
-		device, _ := NewSolarmanDevice(logger.config(), discardLog)
-
-		read, err := device.Read(context.Background())
-
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		values := metrics.Values(read)
-
-		if got := values["battery_percent"]; got != uint16(55) {
-			t.Errorf("battery_percent: got %v", got)
-		}
-
-		for name := range values {
-			if strings.HasPrefix(name, "bms_") {
-				t.Errorf("got %s from an inverter that does not have the registers", name)
-			}
-		}
-	})
+func TestSolarmanBMSBlock(t *testing.T) {
 
 	t.Run("the data of the battery management system is read when there is some", func(t *testing.T) {
 
@@ -1211,30 +1235,31 @@ func TestSolarmanOptionalBlock(t *testing.T) {
 		}
 	})
 
-	t.Run("an inverter that has no such registers is not asked for them again", func(t *testing.T) {
+	t.Run("an exception of the inverter fails the read, and the block is asked for again by the next one", func(t *testing.T) {
 
 		logger := newFakeLogger(t)
 		logger.rejectFrom = 312
 
 		device, _ := NewSolarmanDevice(logger.config(), discardLog)
 
-		if _, err := device.Read(context.Background()); err != nil {
-			t.Fatal(err)
+		for range 2 {
+
+			_, err := device.Read(context.Background())
+
+			var modbusErr *proto.ModbusError
+
+			if !errors.As(err, &modbusErr) {
+				t.Errorf("got error %v, want a modbus exception", err)
+			}
 		}
 
-		first := logger.requests.Load()
-
-		if _, err := device.Read(context.Background()); err != nil {
-			t.Fatal(err)
-		}
-
-		// The second read leaves out the request that was answered with the exception.
-		if got := logger.requests.Load() - first; got != first-1 {
-			t.Errorf("the second read made %d requests, want %d", got, first-1)
+		// Every read asks for the four blocks that work and the one that does not.
+		if got := logger.requests.Load(); got != 10 {
+			t.Errorf("got %d requests, want 10", got)
 		}
 	})
 
-	t.Run("a block that is not optional ends the read when the inverter has not its registers", func(t *testing.T) {
+	t.Run("an exception of the inverter fails the read of any block", func(t *testing.T) {
 
 		logger := newFakeLogger(t)
 		logger.rejectFrom = 150

@@ -82,12 +82,12 @@ func TestJkFrameAssembler(t *testing.T) {
 		t.Fatalf("fixture length: got %d, want %d", len(record), jkFrameSize)
 	}
 
-	notify := func(a *jkBmsBtFrameAssembler, data []byte) [][]byte {
+	notify := func(a *JkBmsBtFrameAssembler, data []byte) [][]byte {
 		var frames [][]byte
 
 		for len(data) > 0 {
 			n := min(20, len(data))
-			frames = append(frames, a.push(data[:n])...)
+			frames = append(frames, a.Push(data[:n])...)
 			data = data[n:]
 		}
 
@@ -95,7 +95,7 @@ func TestJkFrameAssembler(t *testing.T) {
 	}
 
 	t.Run("record split over notifications", func(t *testing.T) {
-		frames := notify(&jkBmsBtFrameAssembler{}, record)
+		frames := notify(&JkBmsBtFrameAssembler{}, record)
 
 		if len(frames) != 1 || !bytes.Equal(frames[0], record) {
 			t.Errorf("got %d frames, want the record", len(frames))
@@ -106,7 +106,7 @@ func TestJkFrameAssembler(t *testing.T) {
 		stream := append([]byte{0x01, 0x55, 0xaa, 0x02}, record...)
 		stream = append(stream, record...)
 
-		frames := notify(&jkBmsBtFrameAssembler{}, stream)
+		frames := notify(&JkBmsBtFrameAssembler{}, stream)
 
 		if len(frames) != 2 {
 			t.Errorf("got %d frames, want 2", len(frames))
@@ -114,10 +114,10 @@ func TestJkFrameAssembler(t *testing.T) {
 	})
 
 	t.Run("start of record marker split between notifications", func(t *testing.T) {
-		a := &jkBmsBtFrameAssembler{}
+		a := &JkBmsBtFrameAssembler{}
 
-		frames := a.push(record[:2])
-		frames = append(frames, a.push(record[2:])...)
+		frames := a.Push(record[:2])
+		frames = append(frames, a.Push(record[2:])...)
 
 		if len(frames) != 1 {
 			t.Errorf("got %d frames, want 1", len(frames))
@@ -128,7 +128,7 @@ func TestJkFrameAssembler(t *testing.T) {
 		corrupt := bytes.Clone(record)
 		corrupt[jkFrameSize-1]++
 
-		frames := notify(&jkBmsBtFrameAssembler{}, corrupt)
+		frames := notify(&JkBmsBtFrameAssembler{}, corrupt)
 
 		if len(frames) != 0 {
 			t.Errorf("got %d frames, want 0", len(frames))
@@ -139,48 +139,7 @@ func TestJkFrameAssembler(t *testing.T) {
 		corrupt := bytes.Clone(record)
 		corrupt[jkFrameSize-1]++
 
-		frames := notify(&jkBmsBtFrameAssembler{}, append(corrupt, record...))
-
-		if len(frames) != 1 || !bytes.Equal(frames[0], record) {
-			t.Errorf("got %d frames, want the valid record", len(frames))
-		}
-	})
-
-	// Same data as the 300 byte record with padding, the checksum is the last byte.
-	long := append(bytes.Clone(record[:jkFrameSize-1]), make([]byte, jkLongFrameSize-jkFrameSize)...)
-	long = append(long, jkBmsBtChecksum(long))
-
-	t.Run("320 byte record", func(t *testing.T) {
-		frames := notify(&jkBmsBtFrameAssembler{}, long)
-
-		if len(frames) != 1 || !bytes.Equal(frames[0], long) {
-			t.Fatalf("got %d frames, want the 320 byte record", len(frames))
-		}
-
-		got := decodeLayout(jk02_24sLayout, frames[0])
-		want := decodeLayout(jk02_24sLayout, record)
-
-		if !reflect.DeepEqual(got, want) {
-			t.Errorf("decoded %v, want %v", got, want)
-		}
-	})
-
-	t.Run("300 and 320 byte records in a row", func(t *testing.T) {
-		stream := append(bytes.Clone(long), record...)
-		stream = append(stream, long...)
-
-		frames := notify(&jkBmsBtFrameAssembler{}, stream)
-
-		if len(frames) != 3 {
-			t.Errorf("got %d frames, want 3", len(frames))
-		}
-	})
-
-	t.Run("320 byte record with bad checksum is dropped", func(t *testing.T) {
-		corrupt := bytes.Clone(long)
-		corrupt[jkLongFrameSize-1]++
-
-		frames := notify(&jkBmsBtFrameAssembler{}, append(corrupt, record...))
+		frames := notify(&JkBmsBtFrameAssembler{}, append(corrupt, record...))
 
 		if len(frames) != 1 || !bytes.Equal(frames[0], record) {
 			t.Errorf("got %d frames, want the valid record", len(frames))
@@ -188,7 +147,7 @@ func TestJkFrameAssembler(t *testing.T) {
 	})
 
 	t.Run("incomplete record", func(t *testing.T) {
-		frames := notify(&jkBmsBtFrameAssembler{}, record[:jkFrameSize-1])
+		frames := notify(&JkBmsBtFrameAssembler{}, record[:jkFrameSize-1])
 
 		if len(frames) != 0 {
 			t.Errorf("got %d frames, want 0", len(frames))
@@ -198,7 +157,7 @@ func TestJkFrameAssembler(t *testing.T) {
 
 func TestJk02_24SDecode(t *testing.T) {
 
-	frames := (&jkBmsBtFrameAssembler{}).push(mustDecodeHex(t, jk02_24sRecordHex))
+	frames := (&JkBmsBtFrameAssembler{}).Push(mustDecodeHex(t, jk02_24sRecordHex))
 
 	if len(frames) != 1 {
 		t.Fatalf("got %d frames, want 1", len(frames))
@@ -260,7 +219,7 @@ func TestJk02_24SDecode(t *testing.T) {
 
 func TestJk02_32SDecode(t *testing.T) {
 
-	frames := (&jkBmsBtFrameAssembler{}).push([]byte(jk02_32sRecord))
+	frames := (&JkBmsBtFrameAssembler{}).Push([]byte(jk02_32sRecord))
 
 	if len(frames) != 1 {
 		t.Fatalf("got %d frames, want 1", len(frames))
@@ -334,7 +293,7 @@ func TestJkDecodeInfo(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 
-			frames := (&jkBmsBtFrameAssembler{}).push(mustDecodeHex(t, tt.hex))
+			frames := (&JkBmsBtFrameAssembler{}).Push(mustDecodeHex(t, tt.hex))
 
 			if len(frames) != 1 || frames[0][jkTypeOffset] != jkRecordInfo {
 				t.Fatalf("got %d frames, want one info record", len(frames))
@@ -395,26 +354,26 @@ func TestJkBmsBtLayoutFor(t *testing.T) {
 	}
 }
 
-func TestJkBmsBtBinaryHandler(t *testing.T) {
+func TestJkBmsBtCodec(t *testing.T) {
 
 	info := mustDecodeHex(t, jkInfoRecord2Hex)
 	cells := mustDecodeHex(t, jk02_24sRecordHex)
 
 	// The BMS sends notifications of at most 20 bytes.
-	feed := func(p *JkBmsBtBinaryHandler, data []byte) []byte {
-		var types []byte
+	feed := func(a *JkBmsBtFrameAssembler, data []byte) [][]byte {
+		var frames [][]byte
 
 		for len(data) > 0 {
 			n := min(20, len(data))
-			types = append(types, p.Push(data[:n])...)
+			frames = append(frames, a.Push(data[:n])...)
 			data = data[n:]
 		}
 
-		return types
+		return frames
 	}
 
 	t.Run("commands", func(t *testing.T) {
-		p := NewJkBmsBtBinaryHandler(jk02_24sLayout)
+		p := NewJkBmsBtCodec(jk02_24sLayout)
 
 		if !bytes.Equal(p.InfoCommand(), jkBmsBtBuildCommand(jkCommandInfo)) {
 			t.Error("unexpected info command")
@@ -425,119 +384,93 @@ func TestJkBmsBtBinaryHandler(t *testing.T) {
 		}
 	})
 
-	t.Run("nothing is available before a record is complete", func(t *testing.T) {
-		p := NewJkBmsBtBinaryHandler(jk02_24sLayout)
+	t.Run("nothing is returned before a record is complete", func(t *testing.T) {
+		var a JkBmsBtFrameAssembler
 
-		feed(p, cells[:jkFrameSize-1])
-
-		if _, ok := p.GetCellData(); ok {
-			t.Error("got cell data from an incomplete record")
-		}
-
-		if _, ok := p.GetInfo(); ok {
-			t.Error("got device info that was never received")
+		if frames := feed(&a, cells[:jkFrameSize-1]); len(frames) != 0 {
+			t.Errorf("got %d frames from an incomplete record", len(frames))
 		}
 	})
 
-	t.Run("discard drops the records received so far", func(t *testing.T) {
-		p := NewJkBmsBtBinaryHandler(jk02_24sLayout)
+	t.Run("reset drops the bytes of a partial record", func(t *testing.T) {
+		var a JkBmsBtFrameAssembler
 
-		feed(p, cells)
-		feed(p, info[:100])
+		feed(&a, info[:100])
 
-		p.Discard()
+		a.Reset()
 
-		if _, ok := p.GetCellData(); ok {
-			t.Error("got cell data that was discarded")
-		}
-
-		// The rest of the discarded partial record must not turn into a record.
-		feed(p, info[100:])
-
-		if _, ok := p.GetInfo(); ok {
-			t.Error("got a device info record that was only partly received before the discard")
+		// The rest of the dropped partial record must not turn into a record.
+		if frames := feed(&a, info[100:]); len(frames) != 0 {
+			t.Errorf("got %d frames from a record that was only partly received before the reset", len(frames))
 		}
 
 		// New records are received as usual.
-		feed(p, cells)
-
-		if _, ok := p.GetCellData(); !ok {
-			t.Error("no cell data received after the discard")
-		}
-	})
-
-	t.Run("push reports the type of the completed records", func(t *testing.T) {
-		p := NewJkBmsBtBinaryHandler(jk02_24sLayout)
-
-		types := feed(p, append(bytes.Clone(info), cells...))
-
-		if !bytes.Equal(types, []byte{jkRecordInfo, jkRecordCellData}) {
-			t.Errorf("got record types % x", types)
+		if frames := feed(&a, cells); len(frames) != 1 {
+			t.Errorf("got %d frames after the reset, want 1", len(frames))
 		}
 	})
 
 	t.Run("records are decoded by type", func(t *testing.T) {
-		p := NewJkBmsBtBinaryHandler(jk02_24sLayout)
+		p := NewJkBmsBtCodec(jk02_24sLayout)
 
-		feed(p, append(bytes.Clone(info), cells...))
+		var a JkBmsBtFrameAssembler
 
-		gotInfo, ok := p.GetInfo()
+		frames := feed(&a, append(bytes.Clone(info), cells...))
+
+		if len(frames) != 2 {
+			t.Fatalf("got %d frames, want 2", len(frames))
+		}
+
+		gotInfo, ok := p.DecodeInfo(frames[0])
 
 		if !ok || metrics.Values(gotInfo)["device_model"] != "JK-BD6A20S10P" {
 			t.Errorf("got device info %v, %v", gotInfo, ok)
 		}
 
-		gotCells, ok := p.GetCellData()
+		if _, ok := p.DecodeCellData(frames[0]); ok {
+			t.Error("the info record was decoded as cell data")
+		}
+
+		gotCells, ok := p.DecodeCellData(frames[1])
 
 		if !ok {
 			t.Fatal("no cell data")
 		}
 
 		assertFloat32(t, metrics.Values(gotCells), "battery_voltage", 53.692)
-	})
 
-	t.Run("a record is taken once", func(t *testing.T) {
-		p := NewJkBmsBtBinaryHandler(jk02_24sLayout)
-
-		feed(p, cells)
-
-		if _, ok := p.GetCellData(); !ok {
-			t.Fatal("no cell data")
-		}
-
-		if _, ok := p.GetCellData(); ok {
-			t.Error("the same record was taken twice")
+		if _, ok := p.DecodeInfo(frames[1]); ok {
+			t.Error("the cell data record was decoded as device info")
 		}
 	})
 
-	t.Run("taking a record drops the older ones", func(t *testing.T) {
-		p := NewJkBmsBtBinaryHandler(jk02_24sLayout)
+	t.Run("a frame that is not a whole record is not decoded", func(t *testing.T) {
+		p := NewJkBmsBtCodec(jk02_24sLayout)
 
-		// An older cell data record, then the info, then a newer cell data record.
-		feed(p, cells)
-		feed(p, info)
-		feed(p, cells)
+		for _, frame := range [][]byte{nil, {}, cells[:jkTypeOffset], cells[:jkFrameSize-1]} {
 
-		if _, ok := p.GetInfo(); !ok {
-			t.Fatal("no device info")
-		}
+			if _, ok := p.DecodeInfo(frame); ok {
+				t.Errorf("decoded %d bytes as device info", len(frame))
+			}
 
-		// The cell data record before the info is gone, the one after it is still there.
-		if _, ok := p.GetCellData(); !ok {
-			t.Fatal("the newer cell data record was dropped")
-		}
-
-		if _, ok := p.GetCellData(); ok {
-			t.Error("the older cell data record was kept")
+			if _, ok := p.DecodeCellData(frame); ok {
+				t.Errorf("decoded %d bytes as cell data", len(frame))
+			}
 		}
 	})
 
 	t.Run("uses the layout it was created with", func(t *testing.T) {
-		p := NewJkBmsBtBinaryHandler(jk02_32sLayout)
+		p := NewJkBmsBtCodec(jk02_32sLayout)
 
-		feed(p, []byte(jk02_32sRecord))
+		var a JkBmsBtFrameAssembler
 
-		cells, ok := p.GetCellData()
+		frames := feed(&a, []byte(jk02_32sRecord))
+
+		if len(frames) != 1 {
+			t.Fatalf("got %d frames, want 1", len(frames))
+		}
+
+		cells, ok := p.DecodeCellData(frames[0])
 
 		if !ok {
 			t.Fatal("no cell data")

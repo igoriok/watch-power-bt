@@ -16,10 +16,6 @@ type solarmanBlock struct {
 	start    uint16
 	count    uint16
 
-	// optional is a block that not every inverter of the model has, like the data of the battery
-	// management system. When the inverter answers a request for it with an exception, it is skipped.
-	optional bool
-
 	// interval is the shortest time between two reads of the block in a stream. A block without one is read in
 	// every cycle of the stream, which is every interval of the configuration.
 	interval time.Duration
@@ -46,12 +42,35 @@ const (
 	solarmanModelDeyeSG05LP1 = "deye-sg05lp1"
 )
 
-// solarmanModels are the registers of the inverters that can be read, by model.
-var solarmanModels = map[string][]solarmanBlock{
-	solarmanModelDeyeSG01LP1: solarmanDeyeBlocks(solarmanDeyeVariant{totalGridImport: solarmanDeyeImport32(79)}),
-	solarmanModelDeyeSG02LP1: solarmanDeyeBlocks(solarmanDeyeVariant{totalGridImport: solarmanDeyeImport32(80), pv3: true, gridPowerFactor: 10}),
-	solarmanModelDeyeSG03LP1: solarmanDeyeBlocks(solarmanDeyeVariant{totalGridImport: solarmanDeyeImport16AndFrequency}),
-	solarmanModelDeyeSG05LP1: solarmanDeyeBlocks(solarmanDeyeVariant{totalGridImport: solarmanDeyeImport32AndFrequency(80)}),
+// solarmanModelBMSSuffix is added to the name of a model to get the model that reads the data of the battery
+// management system too, like "deye-sg03lp1-bms". Only an inverter with a battery that talks to it has them.
+const solarmanModelBMSSuffix = "-bms"
+
+// solarmanModels are the registers of the inverters that can be read, by model. Every model is there twice, as
+// it is and with the suffix solarmanModelBMSSuffix.
+var solarmanModels = solarmanDeyeModels(map[string]solarmanDeyeVariant{
+	solarmanModelDeyeSG01LP1: {totalGridImport: solarmanDeyeImport32(79)},
+	solarmanModelDeyeSG02LP1: {totalGridImport: solarmanDeyeImport32(80), pv3: true, gridPowerFactor: 10},
+	solarmanModelDeyeSG03LP1: {totalGridImport: solarmanDeyeImport16AndFrequency},
+	solarmanModelDeyeSG05LP1: {totalGridImport: solarmanDeyeImport32AndFrequency(80)},
+})
+
+// solarmanDeyeModels builds the blocks of every variant, for the model without and with the data of the battery
+// management system.
+func solarmanDeyeModels(variants map[string]solarmanDeyeVariant) map[string][]solarmanBlock {
+
+	models := make(map[string][]solarmanBlock, len(variants)*2)
+
+	for name, variant := range variants {
+
+		models[name] = solarmanDeyeBlocks(variant)
+
+		variant.bms = true
+
+		models[name+solarmanModelBMSSuffix] = solarmanDeyeBlocks(variant)
+	}
+
+	return models
 }
 
 // solarmanRegister is the segment of the 16 bit register at address of the block that starts at start.
@@ -100,6 +119,9 @@ type solarmanDeyeVariant struct {
 	// gridPowerFactor is what the grid power is multiplied with, when it is not reported in watts. A value
 	// that is not set (zero) is 1.
 	gridPowerFactor int32
+
+	// bms is whether the data of the battery management system is read.
+	bms bool
 }
 
 // solarmanDeyeImport32 is the total energy from the grid in two registers, 78 and high.
@@ -143,13 +165,18 @@ func solarmanDeyeBlocks(v solarmanDeyeVariant) []solarmanBlock {
 		v.gridPowerFactor = 1
 	}
 
-	return []solarmanBlock{
+	blocks := []solarmanBlock{
 		solarmanDeyeState(),
 		solarmanDeyeEnergy(v),
 		solarmanDeyePV(v),
 		solarmanDeyeLive(v),
-		solarmanDeyeBMS(),
 	}
+
+	if v.bms {
+		blocks = append(blocks, solarmanDeyeBMS())
+	}
+
+	return blocks
 }
 
 // solarmanDeyeState is the block of the state of the inverter, register 59: 0 standby, 1 self-test, 2 normal,
@@ -162,7 +189,6 @@ func solarmanDeyeState() solarmanBlock {
 		function: proto.ModbusReadHoldingRegisters,
 		start:    start,
 		count:    1,
-		optional: true,
 		layout: io.Layout{
 			solarmanRegister(start, 59, io.UInt16BE, metrics.NewGauge("device_state", "State of the inverter: 0 standby, 1 self-test, 2 normal, 3 alarm, 4 fault", "%d")),
 		},
@@ -347,7 +373,6 @@ func solarmanDeyeBMS() solarmanBlock {
 		function: proto.ModbusReadHoldingRegisters,
 		start:    start,
 		count:    319 - start + 1,
-		optional: true,
 		interval: solarmanDeyeBMSInterval,
 		layout: io.Layout{
 			solarmanRegister(start, 312, io.UInt16BEDiv(100), metrics.NewGauge("bms_charge_voltage", "Voltage that the battery management system wants the battery charged with", "%.2f V")),

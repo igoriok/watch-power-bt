@@ -91,8 +91,10 @@ type SolarmanConf struct {
 	// SlaveID is the Modbus slave id of the inverter. A value that is not set (zero) is 1.
 	SlaveID uint8 `yaml:"slave_id"`
 
-	// Model selects the registers of the inverter: "deye-sg01lp1", "deye-sg02lp1" or "deye-sg03lp1". It is
-	// required, because the registers differ between the models.
+	// Model selects the registers of the inverter: "deye-sg01lp1", "deye-sg02lp1", "deye-sg03lp1" or "deye-sg05lp1".
+	// With the suffix "-bms", like "deye-sg03lp1-bms", it reads the data of the battery management system too, which
+	// only an inverter with a battery that talks to it has. It is required, because the registers differ between
+	// the models.
 	Model string `yaml:"model"`
 
 	// MaxRegisters is the most registers that one request asks for, a block of registers that is larger is

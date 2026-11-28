@@ -22,10 +22,9 @@ const (
 	jkRecordCellData byte = 0x02
 	jkRecordInfo     byte = 0x03
 
-	jkCommandSize   = 20
-	jkFrameSize     = 300
-	jkLongFrameSize = 320
-	jkTypeOffset    = 4
+	jkCommandSize = 20
+	jkFrameSize   = 300
+	jkTypeOffset  = 4
 )
 
 // JkBmsBtProto selects the layout of the cell data record.
@@ -154,97 +153,69 @@ var jk02_32sLayout = slices.Concat(jkBmsBtCellSegments(32, 6, 80), jkBmsBtStatus
 	io.NewSegment(194, 4, io.UInt32, jkUptime),
 })
 
-// JkBmsBtBinaryHandler handles the binary side of the protocol: it builds the commands, reassembles the
-// records that the BMS splits over several notifications and decodes them. Whoever talks to the BMS
-// sends the commands and passes the notifications to push.
-//
-// The BMS may send records on its own, so complete records are kept until they are taken.
-type JkBmsBtBinaryHandler struct {
-	layout    io.Layout
-	assembler jkBmsBtFrameAssembler
-	frames    [][]byte
+// JkBmsBtCodec builds the commands of the protocol and decodes its records. It keeps no state. Whoever talks to
+// the BMS sends the commands and puts the records together from the notifications with a JkBmsBtFrameAssembler.
+type JkBmsBtCodec struct {
+	layout io.Layout
 }
 
-func NewJkBmsBtBinaryHandler(layout io.Layout) *JkBmsBtBinaryHandler {
-	return &JkBmsBtBinaryHandler{layout: layout}
+// NewJkBmsBtCodec creates the codec that decodes the cell data records with the layout.
+func NewJkBmsBtCodec(layout io.Layout) *JkBmsBtCodec {
+	return &JkBmsBtCodec{layout: layout}
 }
 
 // InfoCommand returns the request for the device info record.
-func (p *JkBmsBtBinaryHandler) InfoCommand() []byte {
+func (c *JkBmsBtCodec) InfoCommand() []byte {
 	return jkBmsBtBuildCommand(jkCommandInfo)
 }
 
 // CellDataCommand returns the request for the cell data record.
-func (p *JkBmsBtBinaryHandler) CellDataCommand() []byte {
+func (c *JkBmsBtCodec) CellDataCommand() []byte {
 	return jkBmsBtBuildCommand(jkCommandCellData)
 }
 
-// Discard drops the records received so far, complete or not. The BMS sends cell data on its own,
-// so this is called before a request to make sure that the answer is not an older record.
-func (p *JkBmsBtBinaryHandler) Discard() {
+// DecodeInfo decodes a record that the assembler returned, when it is a device info record. ok is false for a
+// record of another type, and for a frame that is not a whole record.
+func (c *JkBmsBtCodec) DecodeInfo(frame []byte) (info []metrics.Metric, ok bool) {
 
-	p.assembler = jkBmsBtFrameAssembler{}
-	p.frames = nil
-}
-
-// Push adds the bytes of a notification and returns the types of the records that became complete.
-func (p *JkBmsBtBinaryHandler) Push(data []byte) []byte {
-
-	var types []byte
-
-	for _, frame := range p.assembler.push(data) {
-		p.frames = append(p.frames, frame)
-		types = append(types, frame[jkTypeOffset])
-	}
-
-	return types
-}
-
-// GetInfo decodes the first received device info record and drops the older records.
-func (p *JkBmsBtBinaryHandler) GetInfo() ([]metrics.Metric, bool) {
-
-	frame, ok := p.take(jkRecordInfo)
-
-	if !ok {
+	if !c.isRecord(frame, jkRecordInfo) {
 		return nil, false
 	}
 
 	return jkInfoLayout.Decode(frame), true
 }
 
-// GetCellData decodes the first received cell data record and drops the older records.
-func (p *JkBmsBtBinaryHandler) GetCellData() ([]metrics.Metric, bool) {
+// DecodeCellData decodes a record that the assembler returned, when it is a cell data record. ok is false for
+// a record of another type, and for a frame that is not a whole record.
+func (c *JkBmsBtCodec) DecodeCellData(frame []byte) (cells []metrics.Metric, ok bool) {
 
-	frame, ok := p.take(jkRecordCellData)
-
-	if !ok {
+	if !c.isRecord(frame, jkRecordCellData) {
 		return nil, false
 	}
 
-	return p.layout.Decode(frame), true
+	return c.layout.Decode(frame), true
 }
 
-// take returns the first received record of the given type and drops the older ones.
-func (p *JkBmsBtBinaryHandler) take(record byte) ([]byte, bool) {
-
-	for i, frame := range p.frames {
-
-		if frame[jkTypeOffset] == record {
-			p.frames = p.frames[i+1:]
-			return frame, true
-		}
-	}
-
-	return nil, false
+// isRecord reports whether the frame is a whole record of the type, which the layouts need to read it.
+func (c *JkBmsBtCodec) isRecord(frame []byte, record byte) bool {
+	return len(frame) >= jkFrameSize && frame[jkTypeOffset] == record
 }
 
-// jkBmsBtFrameAssembler reassembles records that the BMS splits over several notifications.
-type jkBmsBtFrameAssembler struct {
+// JkBmsBtFrameAssembler puts together the records that the BMS splits over several notifications. The zero value
+// is ready to use. It is not safe for concurrent use.
+type JkBmsBtFrameAssembler struct {
 	buf []byte
 }
 
-// push adds a notification and returns every record that is complete and has a valid checksum.
-func (a *jkBmsBtFrameAssembler) push(data []byte) [][]byte {
+// Reset drops the bytes of a record that is only partly received. The BMS sends cell data on its own, so this is
+// called before a request, to make sure that its answer is not mixed up with an older record.
+func (a *JkBmsBtFrameAssembler) Reset() {
+	a.buf = nil
+}
+
+// Push adds the bytes of a notification and returns every record that is complete and has a valid checksum,
+// in the order they were received. Each of them is a copy that the caller owns.
+func (a *JkBmsBtFrameAssembler) Push(data []byte) [][]byte {
 
 	a.buf = append(a.buf, data...)
 
@@ -261,15 +232,13 @@ func (a *jkBmsBtFrameAssembler) push(data []byte) [][]byte {
 
 		a.buf = a.buf[start:]
 
-		size := a.completeSize()
-
-		if size > 0 {
-			frames = append(frames, bytes.Clone(a.buf[:size]))
-			a.buf = a.buf[size:]
+		if a.complete() {
+			frames = append(frames, bytes.Clone(a.buf[:jkFrameSize]))
+			a.buf = a.buf[jkFrameSize:]
 			continue
 		}
 
-		if len(a.buf) < jkLongFrameSize {
+		if len(a.buf) < jkFrameSize {
 			// Not enough data to tell, the record may still be arriving.
 			return frames
 		}
@@ -279,19 +248,11 @@ func (a *jkBmsBtFrameAssembler) push(data []byte) [][]byte {
 	}
 }
 
-// completeSize returns the size of the complete record at the start of the buffer, or 0 if there is none.
-// Like mpp-solar, a record is complete when it has one of the known sizes and its last byte
-// is the checksum of the bytes before it.
-func (a *jkBmsBtFrameAssembler) completeSize() int {
-
-	for _, size := range [...]int{jkFrameSize, jkLongFrameSize} {
-
-		if len(a.buf) >= size && jkBmsBtChecksum(a.buf[:size-1]) == a.buf[size-1] {
-			return size
-		}
-	}
-
-	return 0
+// complete reports whether the buffer starts with a complete record. Like esphome-jk-bms, a record has 300 bytes,
+// the last one is the checksum of the bytes before it. That holds for all the protocols, the records of the
+// 32 cell BMS have 300 bytes too.
+func (a *JkBmsBtFrameAssembler) complete() bool {
+	return len(a.buf) >= jkFrameSize && jkBmsBtChecksum(a.buf[:jkFrameSize-1]) == a.buf[jkFrameSize-1]
 }
 
 // JkBmsBtLayoutFor returns the layout of the cell data record of the protocol, whose name is not

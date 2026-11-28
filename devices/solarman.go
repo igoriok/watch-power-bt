@@ -11,7 +11,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"watch-power-bt/conf"
@@ -47,10 +46,6 @@ type solarmanDevice struct {
 
 	// logger never gets the data that was sent or received.
 	logger *slog.Logger
-
-	// unsupported holds the start of the optional blocks that the inverter answered with an exception. It does
-	// not have them, so it is not asked for them again.
-	unsupported sync.Map
 }
 
 // NewSolarmanDevice creates the device of an inverter behind a Solarman data logger. Its messages go to logger,
@@ -82,7 +77,7 @@ func (s *solarmanDevice) Read(ctx context.Context) ([]metrics.Metric, error) {
 
 	defer conn.Close()
 
-	return conn.read(ctx, s.wanted(), s.markUnsupported)
+	return conn.read(ctx, s.blocks)
 }
 
 // Stream connects once, reads the registers every interval and passes the metrics to emit, until ctx is done or a
@@ -125,11 +120,11 @@ func (s *solarmanDevice) Stream(ctx context.Context, emit func([]metrics.Metric)
 
 		started := time.Now()
 
-		due := s.due(s.wanted(), next, started)
+		due := s.due(s.blocks, next, started)
 
 		if len(due) > 0 {
 
-			parts, err := conn.readBlocks(ctx, due, s.markUnsupported)
+			parts, err := conn.readBlocks(ctx, due)
 
 			if err != nil {
 				return fail(err)
@@ -140,11 +135,10 @@ func (s *solarmanDevice) Stream(ctx context.Context, emit func([]metrics.Metric)
 				next[block.start] = started.Add(block.interval)
 			}
 
-			// The blocks that were not read this time are in it with what they gave before. A block that turned out
-			// not to be there is not wanted anymore.
+			// The blocks that were not read this time are in it with what they gave before.
 			var list []metrics.Metric
 
-			for _, block := range s.wanted() {
+			for _, block := range s.blocks {
 				list = append(list, latest[block.start]...)
 			}
 
@@ -180,29 +174,6 @@ func (s *solarmanDevice) due(blocks []solarmanBlock, next map[uint16]time.Time, 
 	}
 
 	return due
-}
-
-// wanted are the blocks that a read asks for: the ones of the model, without the optional blocks that the
-// inverter does not have.
-func (s *solarmanDevice) wanted() []solarmanBlock {
-
-	blocks := make([]solarmanBlock, 0, len(s.blocks))
-
-	for _, block := range s.blocks {
-
-		if _, skip := s.unsupported.Load(block.start); skip {
-			continue
-		}
-
-		blocks = append(blocks, block)
-	}
-
-	return blocks
-}
-
-// markUnsupported remembers that the inverter does not have the registers of the block.
-func (s *solarmanDevice) markUnsupported(block solarmanBlock) {
-	s.unsupported.Store(block.start, struct{}{})
 }
 
 // address is where the data logger is, as host and port.
@@ -267,9 +238,9 @@ func (c *solarmanConn) Close() error {
 }
 
 // read reads the registers of the blocks and decodes them, all into one list. See readBlocks.
-func (c *solarmanConn) read(ctx context.Context, blocks []solarmanBlock, unsupported func(solarmanBlock)) ([]metrics.Metric, error) {
+func (c *solarmanConn) read(ctx context.Context, blocks []solarmanBlock) ([]metrics.Metric, error) {
 
-	parts, err := c.readBlocks(ctx, blocks, unsupported)
+	parts, err := c.readBlocks(ctx, blocks)
 
 	if err != nil {
 		return nil, err
@@ -279,9 +250,8 @@ func (c *solarmanConn) read(ctx context.Context, blocks []solarmanBlock, unsuppo
 }
 
 // readBlocks reads the registers of the blocks and decodes them. The result has the metrics of every block, in the
-// order of the blocks. An optional block that the inverter answers with an exception is skipped, its metrics are
-// nil, and it is passed to unsupported, which can be nil.
-func (c *solarmanConn) readBlocks(ctx context.Context, blocks []solarmanBlock, unsupported func(solarmanBlock)) ([][]metrics.Metric, error) {
+// order of the blocks. A block that fails, with an exception of the inverter too, fails the whole read.
+func (c *solarmanConn) readBlocks(ctx context.Context, blocks []solarmanBlock) ([][]metrics.Metric, error) {
 
 	c.logger.Debug("Requesting the registers of the inverter")
 
@@ -292,20 +262,6 @@ func (c *solarmanConn) readBlocks(ctx context.Context, blocks []solarmanBlock, u
 		registers, err := c.readBlock(ctx, block)
 
 		if err != nil {
-
-			// The inverter says with an exception that it does not have the registers of an optional block.
-			var modbusErr *proto.ModbusError
-
-			if block.optional && errors.As(err, &modbusErr) {
-				c.logger.Warn("Skipping the registers from now on", "first", block.start, "last", block.start+block.count-1, "error", err)
-
-				if unsupported != nil {
-					unsupported(block)
-				}
-
-				continue
-			}
-
 			return nil, fmt.Errorf("read the registers %d to %d: %w", block.start, block.start+block.count-1, err)
 		}
 
@@ -339,9 +295,9 @@ func (c *solarmanConn) readBlock(ctx context.Context, block solarmanBlock) ([]by
 	return registers, nil
 }
 
-// readRegisters asks the inverter for the registers and waits for the answer, which is the bytes of the registers.
-// What the data logger sends in between is not the answer: its own frames get the answer that it wants
-// and an answer to an earlier request is skipped.
+// readRegisters asks the inverter for the registers and waits for the answer, which is the bytes of the registers,
+// or for the timeout. What the data logger sends in between is not the answer: its own frames get the answer
+// that it wants and an answer to an earlier request is skipped.
 func (c *solarmanConn) readRegisters(ctx context.Context, function byte, start, count uint16) ([]byte, error) {
 
 	// A read that is stopped by the context fails with the deadline in the past.
