@@ -4,21 +4,21 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"time"
 
 	"watch-power-bt/conf"
 	"watch-power-bt/metrics"
 )
 
-// Device is a device that can be read. A stream of it is started with Stream, which reads it every
-// interval. A device that keeps something open between its reads, like a connection, also has a
-// Close method, which Stream calls at the end.
+// Device is a device that can be read once and streamed.
 type Device interface {
 	// Read returns the current metrics of the device. It stops when ctx is done.
 	Read(ctx context.Context) ([]metrics.Metric, error)
 
-	// Interval is how often a stream reads the device.
-	Interval() time.Duration
+	// Stream sends the metrics of the device to emit as they arrive, until ctx is done or the stream fails. It
+	// blocks until then. It returns nil when ctx is done and the error when the stream fails, which the caller
+	// answers by starting it again. What the device keeps open is closed before it returns. emit is called on
+	// the goroutine of Stream, one call at a time.
+	Stream(ctx context.Context, emit func([]metrics.Metric)) error
 }
 
 // New creates the device that the configuration is of. The device logs to logger, adding the attribute component

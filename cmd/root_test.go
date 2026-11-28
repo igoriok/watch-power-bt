@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"log/slog"
 	"os"
@@ -114,6 +115,86 @@ func TestNewLogger(t *testing.T) {
 
 		if err == nil || !strings.Contains(err.Error(), "loud") {
 			t.Errorf("got error %v, want one that names the level", err)
+		}
+	})
+}
+
+func TestLoadConfigLogLevel(t *testing.T) {
+
+	// load writes the configuration and loads it with the value of --log-level, starting from a logger of level
+	// info. loadConfig changes the logger of the commands and the default of slog, which are put back at the end.
+	load := func(t *testing.T, flag, content string) error {
+		t.Helper()
+
+		oldPath, oldLevel, oldLogger, oldDefault := configPath, logLevel, logger, slog.Default()
+
+		t.Cleanup(func() {
+			configPath, logLevel, logger = oldPath, oldLevel, oldLogger
+			slog.SetDefault(oldDefault)
+		})
+
+		path := filepath.Join(t.TempDir(), "config.yml")
+
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		start, err := newLogger("info", io.Discard)
+
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		configPath, logLevel, logger = path, flag, start
+
+		_, err = loadConfig()
+
+		return err
+	}
+
+	debugEnabled := func() bool {
+		return logger.Enabled(context.Background(), slog.LevelDebug)
+	}
+
+	t.Run("the level of the configuration is used", func(t *testing.T) {
+
+		if err := load(t, "", "log:\n  level: debug\ndevices: {}\n"); err != nil {
+			t.Fatal(err)
+		}
+
+		if !debugEnabled() {
+			t.Error("the debug level of the configuration was not used")
+		}
+	})
+
+	t.Run("--log-level wins over the configuration", func(t *testing.T) {
+
+		if err := load(t, "warn", "log:\n  level: debug\ndevices: {}\n"); err != nil {
+			t.Fatal(err)
+		}
+
+		if debugEnabled() {
+			t.Error("the configuration changed the level that --log-level set")
+		}
+	})
+
+	t.Run("a configuration without a level keeps the logger", func(t *testing.T) {
+
+		if err := load(t, "", "devices: {}\n"); err != nil {
+			t.Fatal(err)
+		}
+
+		if debugEnabled() {
+			t.Error("the level changed")
+		}
+	})
+
+	t.Run("an unknown level in the configuration is refused", func(t *testing.T) {
+
+		err := load(t, "", "log:\n  level: loud\ndevices: {}\n")
+
+		if err == nil || !strings.Contains(err.Error(), "loud") || !strings.Contains(err.Error(), "log.level") {
+			t.Errorf("got error %v, want one that names log.level and the level", err)
 		}
 	})
 }

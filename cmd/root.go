@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 	"log/slog"
@@ -32,21 +33,31 @@ var (
 // configFileName is the name of the configuration file that is looked for when -c is not given.
 const configFileName = "watch-power.yml"
 
+// defaultLogLevel is the log level when neither --log-level nor the configuration say one.
+const defaultLogLevel = "info"
+
 func init() {
 	rootCmd.PersistentFlags().StringVarP(&configPath, "config", "c", "",
 		fmt.Sprintf("Path of the YAML configuration file (default: ./%s, then ~/.config/%s)", configFileName, configFileName))
-	rootCmd.PersistentFlags().StringVar(&logLevel, "log-level", "info", "Log level: debug, info, warn or error. Debug also logs what the devices are doing")
+	rootCmd.PersistentFlags().StringVar(&logLevel, "log-level", "",
+		fmt.Sprintf("Log level: debug, info, warn or error. Debug also logs what the devices are doing (default: log.level of the configuration, then %s)", defaultLogLevel))
 }
 
 func Execute() error {
 	return rootCmd.Execute()
 }
 
-// setupLogging makes the logger that writes to stderr, with the level of --log-level. It is also the default
-// of slog, for the error that main logs when a command fails.
+// setupLogging makes the logger that writes to stderr, with the level of --log-level, or info when it is not given.
+// The log level of the configuration is used by loadConfig, once it has read the file.
 func setupLogging(_ *cobra.Command, _ []string) error {
+	return useLogLevel(cmp.Or(logLevel, defaultLogLevel))
+}
 
-	created, err := newLogger(logLevel, os.Stderr)
+// useLogLevel makes the logger that writes to stderr with the level, which the commands pass to what they create.
+// It is also the default of slog, for the error that main logs when a command fails.
+func useLogLevel(level string) error {
+
+	created, err := newLogger(level, os.Stderr)
 
 	if err != nil {
 		return err
@@ -65,7 +76,7 @@ func newLogger(level string, w io.Writer) (*slog.Logger, error) {
 	var parsed slog.Level
 
 	if err := parsed.UnmarshalText([]byte(level)); err != nil {
-		return nil, fmt.Errorf("invalid --log-level %q, use debug, info, warn or error", level)
+		return nil, fmt.Errorf("invalid log level %q, use debug, info, warn or error", level)
 	}
 
 	return slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{Level: parsed})), nil
@@ -88,7 +99,21 @@ func loadConfig() (conf.RootConf, error) {
 		}
 	}
 
-	return conf.Load(path)
+	root, err := conf.Load(path)
+
+	if err != nil {
+		return conf.RootConf{}, err
+	}
+
+	// --log-level wins over the configuration, it is empty when it was not given.
+	if logLevel == "" && root.Log.Level != "" {
+
+		if err := useLogLevel(root.Log.Level); err != nil {
+			return conf.RootConf{}, fmt.Errorf("log.level in %s: %w", path, err)
+		}
+	}
+
+	return root, nil
 }
 
 // defaultConfigPaths returns where the configuration file is looked for, in order.

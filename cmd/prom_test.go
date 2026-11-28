@@ -20,7 +20,18 @@ type fakeDevice struct {
 
 func (f fakeDevice) Read(context.Context) ([]metrics.Metric, error) { return f.metrics, f.err }
 
-func (f fakeDevice) Interval() time.Duration { return time.Second }
+func (f fakeDevice) Stream(ctx context.Context, emit func([]metrics.Metric)) error {
+
+	if f.err != nil {
+		return f.err
+	}
+
+	emit(f.metrics)
+
+	<-ctx.Done()
+
+	return nil
+}
 
 // untouchedDevice fails the test when it is used.
 type untouchedDevice struct{ t *testing.T }
@@ -30,7 +41,10 @@ func (u untouchedDevice) Read(context.Context) ([]metrics.Metric, error) {
 	return nil, nil
 }
 
-func (u untouchedDevice) Interval() time.Duration { return time.Second }
+func (u untouchedDevice) Stream(context.Context, func([]metrics.Metric)) error {
+	u.t.Error("the device must not be streamed")
+	return nil
+}
 
 func TestPromHandler(t *testing.T) {
 

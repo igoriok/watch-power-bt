@@ -99,7 +99,7 @@ func printDevices(ctx context.Context, writer io.Writer, devs []namedDevice) err
 			break
 		}
 
-		data, err := readOnce(ctx, d.device)
+		data, err := d.device.Read(ctx)
 
 		if err != nil {
 			errs = append(errs, fmt.Errorf("read %q: %w", d.name, err))
@@ -114,17 +114,6 @@ func printDevices(ctx context.Context, writer io.Writer, devs []namedDevice) err
 	}
 
 	return errors.Join(errs...)
-}
-
-// readOnce reads the device and releases what it keeps open between reads, like the connection of a
-// Solarman data logger with keep_open.
-func readOnce(ctx context.Context, device devices.Device) ([]metrics.Metric, error) {
-
-	if c, ok := device.(interface{ Close() error }); ok {
-		defer c.Close()
-	}
-
-	return device.Read(ctx)
 }
 
 // prefixNames returns the metrics with the name of the device in front of every name.

@@ -50,11 +50,6 @@ type solarmanDevice struct {
 	// unsupported holds the start of the optional blocks that the inverter answered with an exception. It does
 	// not have them, so it is not asked for them again.
 	unsupported sync.Map
-
-	// conn is the connection that the reads share when the configuration keeps it open. It is opened by the
-	// first read, closed by a read that fails and by Close. mu guards it.
-	mu   sync.Mutex
-	conn *solarmanConn
 }
 
 // NewSolarmanDevice creates the device of an inverter behind a Solarman data logger. Its messages go to logger,
@@ -74,74 +69,72 @@ func NewSolarmanDevice(cfg conf.SolarmanConf, logger *slog.Logger) (Device, erro
 	}, nil
 }
 
-// Read reads the registers once. It connects for every read, so that the data logger is free for others in
-// between, unless the configuration keeps the connection open: then the reads share one connection until
-// a read fails or the device is closed. Only one device at a time talks to a data logger.
+// Read reads the registers once. It connects for every read and disconnects after it, so that the data logger
+// is free for others in between.
 func (s *solarmanDevice) Read(ctx context.Context) ([]metrics.Metric, error) {
 
-	unlock, err := s.lockEndpoint(ctx)
+	conn, err := s.dial(ctx)
 
 	if err != nil {
 		return nil, err
 	}
 
-	defer unlock()
+	defer conn.Close()
 
-	if !s.conf.KeepOpen {
+	return conn.read(ctx, s.wanted(), s.markUnsupported)
+}
 
-		conn, err := s.dial(ctx)
+// Stream connects once, reads the registers every interval and passes the metrics to emit, until ctx is done or a
+// read fails. It closes the connection before it returns. It returns nil when ctx is done and the error when
+// the stream fails, which is then started again by the caller. It blocks until then.
+//
+// emit is called on the goroutine of Stream, one call at a time. The connection stays open for the whole stream.
+// Between the reads the frames that the data logger sends by itself, like its heartbeats, are answered, and a
+// connection that it closes ends the stream at once.
+func (s *solarmanDevice) Stream(ctx context.Context, emit func([]metrics.Metric)) error {
 
-		if err != nil {
-			return nil, err
+	// fail is nil for a run that ctx ended, which is not a failure.
+	fail := func(err error) error {
+		if ctx.Err() != nil {
+			return nil
 		}
 
-		defer conn.Close()
-
-		return conn.read(ctx, s.wanted(), s.markUnsupported)
+		return err
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	// Connect, once.
+	conn, err := s.dial(ctx)
 
-	if s.conn == nil {
-
-		s.conn, err = s.dial(ctx)
-
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	metrics, err := s.conn.read(ctx, s.wanted(), s.markUnsupported)
-
-	// The connection is in an unknown state after a failure, the next read connects again.
 	if err != nil {
-		_ = s.conn.Close()
-		s.conn = nil
+		return fail(err)
 	}
 
-	return metrics, err
-}
+	defer conn.Close()
 
-// Interval is how often a stream reads the inverter.
-func (s *solarmanDevice) Interval() time.Duration {
-	return s.conf.Interval
-}
+	for {
 
-// Close closes the connection that is kept open, if there is one. Reading again connects again.
-func (s *solarmanDevice) Close() error {
+		started := time.Now()
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+		list, err := conn.read(ctx, s.wanted(), s.markUnsupported)
 
-	if s.conn == nil {
-		return nil
+		if err != nil {
+			return fail(err)
+		}
+
+		emit(list)
+
+		// The next read starts an interval after the start of this one, at once when this one took longer. The data
+		// logger is answered meanwhile, it closes a connection that does not answer its heartbeats.
+		err = conn.keepAlive(ctx, max(0, s.conf.Interval-time.Since(started)))
+
+		if err != nil {
+			return fail(err)
+		}
+
+		if ctx.Err() != nil {
+			return nil
+		}
 	}
-
-	err := s.conn.Close()
-	s.conn = nil
-
-	return err
 }
 
 // wanted are the blocks that a read asks for: the ones of the model, without the optional blocks that the
@@ -172,38 +165,6 @@ func (s *solarmanDevice) address() string {
 	return net.JoinHostPort(s.conf.Address, strconv.Itoa(s.conf.Port))
 }
 
-// solarmanEndpoints are the locks of the data loggers that are talked to, by address. A data logger is
-// asked by one device at a time, several devices behind it (inverters with other slave ids) take turns.
-var (
-	solarmanEndpointsMu sync.Mutex
-	solarmanEndpoints   = map[string]chan struct{}{}
-)
-
-// lockEndpoint waits until no other device is talking to the data logger of this device and returns the
-// function that ends the wait of the next one. It returns the error of ctx if that is done first.
-func (s *solarmanDevice) lockEndpoint(ctx context.Context) (unlock func(), err error) {
-
-	address := s.address()
-
-	solarmanEndpointsMu.Lock()
-
-	lock, ok := solarmanEndpoints[address]
-
-	if !ok {
-		lock = make(chan struct{}, 1)
-		solarmanEndpoints[address] = lock
-	}
-
-	solarmanEndpointsMu.Unlock()
-
-	select {
-	case lock <- struct{}{}:
-		return func() { <-lock }, nil
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-}
-
 // dial connects to the data logger.
 func (s *solarmanDevice) dial(ctx context.Context) (*solarmanConn, error) {
 
@@ -211,7 +172,7 @@ func (s *solarmanDevice) dial(ctx context.Context) (*solarmanConn, error) {
 
 	dialer := net.Dialer{Timeout: s.conf.Timeout}
 
-	s.logger.Debug("Connecting", "address", address)
+	s.logger.Debug("Connecting to Solarman logger", "address", address)
 
 	conn, err := dialer.DialContext(ctx, "tcp", address)
 
@@ -219,12 +180,13 @@ func (s *solarmanDevice) dial(ctx context.Context) (*solarmanConn, error) {
 		return nil, fmt.Errorf("connect to %s: %w", address, err)
 	}
 
-	s.logger.Debug("Connected")
+	s.logger.Info("Connected to Solarman logger", "address", address)
 
 	return &solarmanConn{
-		conf:   s.conf,
-		logger: s.logger,
-		conn:   conn,
+		conf:    s.conf,
+		logger:  s.logger,
+		address: address,
+		conn:    conn,
 		// Like pysolarman, the first sequence number is random. The data logger echoes it.
 		seq: byte(rand.IntN(0xfe) + 1),
 	}, nil
@@ -234,7 +196,10 @@ func (s *solarmanDevice) dial(ctx context.Context) (*solarmanConn, error) {
 type solarmanConn struct {
 	conf   conf.SolarmanConf
 	logger *slog.Logger
-	conn   net.Conn
+
+	// address is where the data logger is, as host and port.
+	address string
+	conn    net.Conn
 
 	assembler proto.SolarmanV5Assembler
 
@@ -244,7 +209,16 @@ type solarmanConn struct {
 
 // Close closes the connection.
 func (c *solarmanConn) Close() error {
-	return c.conn.Close()
+
+	c.logger.Debug("Disconnecting from Solarman logger", "address", c.address)
+
+	err := c.conn.Close()
+
+	if err == nil {
+		c.logger.Info("Disconnected from Solarman logger", "address", c.address)
+	}
+
+	return err
 }
 
 // read reads the registers of the blocks and decodes them. An optional block that the inverter answers with an
@@ -364,10 +338,7 @@ func (c *solarmanConn) handle(frames [][]byte, request []byte) (registers []byte
 
 		if proto.SolarmanV5IsProtocolFrame(frame) {
 
-			response := proto.SolarmanV5TimeResponse(frame, time.Now())
-
-			// The data logger is told the time to be content, a failure to do so shows in the next read.
-			_, _ = c.conn.Write(response)
+			c.answer(frame)
 
 			continue
 		}
@@ -394,6 +365,63 @@ func (c *solarmanConn) handle(frames [][]byte, request []byte) (registers []byte
 	}
 
 	return registers, answered, err
+}
+
+// answer tells the data logger the time, which is what it wants as the answer to a frame of its own, like a
+// heartbeat. A failure to do so shows in the next read.
+func (c *solarmanConn) answer(frame []byte) {
+
+	response := proto.SolarmanV5TimeResponse(frame, time.Now())
+
+	// The deadline of an earlier read may be over.
+	_ = c.conn.SetWriteDeadline(time.Now().Add(c.conf.Timeout))
+
+	_, _ = c.conn.Write(response)
+}
+
+// keepAlive waits for d, which can be zero, and answers the frames that the data logger sends by itself in the
+// meantime, like its heartbeats, so that it does not close a connection that stays silent between the reads. It
+// returns nil when d has passed or ctx is done, and the error when the data logger closes the connection or it
+// fails. Other frames that arrive, like the late answer to a request that was given up on, are dropped.
+func (c *solarmanConn) keepAlive(ctx context.Context, d time.Duration) error {
+
+	// A wait that is stopped by the context ends with the deadline in the past.
+	stop := context.AfterFunc(ctx, func() { _ = c.conn.SetReadDeadline(time.Unix(1, 0)) })
+	defer stop()
+
+	err := c.conn.SetReadDeadline(time.Now().Add(d))
+
+	if err != nil {
+		return err
+	}
+
+	buf := make([]byte, solarmanReadSize)
+
+	for {
+
+		n, err := c.conn.Read(buf)
+
+		if err != nil {
+
+			var netErr net.Error
+
+			// The deadline is how the wait ends.
+			if ctx.Err() != nil || (errors.As(err, &netErr) && netErr.Timeout()) {
+				return nil
+			}
+
+			return fmt.Errorf("wait for the next read: %w", err)
+		}
+
+		c.logger.Debug("Received from the data logger", "bytes", n)
+
+		for _, frame := range c.assembler.Push(buf[:n]) {
+
+			if proto.SolarmanV5IsProtocolFrame(frame) {
+				c.answer(frame)
+			}
+		}
+	}
 }
 
 // ioError is the error of the context when that is what stopped the connection.

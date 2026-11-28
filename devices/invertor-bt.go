@@ -129,9 +129,18 @@ func NewInvertorBtDevice(cfg conf.InverterBtConf, logger *slog.Logger) (Device, 
 	}, nil
 }
 
-// Interval is how often a stream reads the inverter. It cannot push its values, so a stream polls it.
-func (bt *invertorBtDevice) Interval() time.Duration {
-	return bt.interval
+// Stream reads the inverter every interval and sends the metrics to emit, until ctx is done or a read fails. It
+// cannot push its values, so it polls. It returns nil when ctx is done and the error when a read fails.
+func (bt *invertorBtDevice) Stream(ctx context.Context, emit func([]metrics.Metric)) error {
+
+	err := Poll(ctx, bt.Read, bt.interval, emit)
+
+	// A stream that ended because of the context is not a failure.
+	if ctx.Err() != nil {
+		return nil
+	}
+
+	return err
 }
 
 // Read connects, reads the characteristics and disconnects. ctx stops the wait for the Bluetooth stack
@@ -172,7 +181,16 @@ func getCharacteristics(ctx context.Context, logger *slog.Logger, addr string, u
 		return nil, err
 	}
 
-	defer dev.Disconnect()
+	defer func() {
+		logger.Debug("Disconnecting from inverter", "mac", addr)
+
+		if err := dev.Disconnect(); err != nil {
+			logger.Warn("Closing the connection failed", "error", fmt.Errorf("disconnect: %w", err))
+			return
+		}
+
+		logger.Info("Disconnected from inverter", "mac", addr)
+	}()
 
 	logger.Debug("Reading")
 
@@ -230,7 +248,7 @@ func connectDevice(ctx context.Context, logger *slog.Logger, addr string) (*devi
 		}
 	}
 
-	logger.Debug("Connecting", "address", addr)
+	logger.Debug("Connecting to inverter", "mac", addr)
 
 	err = dev.Connect()
 
@@ -238,7 +256,7 @@ func connectDevice(ctx context.Context, logger *slog.Logger, addr string) (*devi
 		return nil, fmt.Errorf("connect to %s: %w", addr, err)
 	}
 
-	logger.Debug("Connected")
+	logger.Info("Connected to inverter", "mac", addr)
 
 	return dev, nil
 }

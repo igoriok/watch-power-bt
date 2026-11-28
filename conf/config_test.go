@@ -10,6 +10,8 @@ import (
 )
 
 const sampleConfig = `
+log:
+  level: debug
 output:
   mqtt:
     host: broker.local
@@ -37,6 +39,7 @@ func TestRootConfUnmarshal(t *testing.T) {
 	}
 
 	want := RootConf{
+		Log: LogConf{Level: "debug"},
 		Output: OutputConf{
 			Mqtt: MqttConf{Host: "broker.local", Port: 1883, User: "me", Pass: "secret"},
 		},
@@ -103,7 +106,6 @@ devices:
     max_registers: 16
     timeout: 5s
     interval: 30s
-    keep_open: true
   minimal:
     type: solarman
     address: logger.local
@@ -126,7 +128,6 @@ devices:
 			MaxRegisters: 16,
 			Timeout:      5 * time.Second,
 			Interval:     30 * time.Second,
-			KeepOpen:     true,
 		},
 		// What is not set stays zero, the device applies its defaults.
 		"minimal": SolarmanConf{Address: "logger.local", Serial: 123456789},
@@ -145,11 +146,6 @@ func TestDeviceIntervalUnmarshal(t *testing.T) {
 
 	const intervalConfig = `
 devices:
-  battery:
-    type: jk-bms-bt
-    mac: aa:bb:cc:dd:ee:ff
-    proto: jk02_24s
-    interval: 5s
   inverter:
     type: inverter
     mac: 11:22:33:44:55:66
@@ -160,10 +156,6 @@ devices:
 
 	if err := yaml.Unmarshal([]byte(intervalConfig), &got); err != nil {
 		t.Fatal(err)
-	}
-
-	if battery := got.Devices["battery"].(JkBmsBtConf); battery.Interval != 5*time.Second {
-		t.Errorf("got the interval %v of the battery, want 5s", battery.Interval)
 	}
 
 	if inverter := got.Devices["inverter"].(InverterBtConf); inverter.Interval != time.Minute {

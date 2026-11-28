@@ -72,15 +72,11 @@ func (bt *btClient) connect(ctx context.Context, address string, discoveryTimeou
 		return bluetooth.Device{}, err
 	}
 
-	bt.logger.Debug("Connecting", "address", address)
-
 	for attempt := 1; ; attempt++ {
 
 		dev, err := adapter.Connect(bluetooth.Address{MACAddress: bluetooth.NewMACAddress(mac, false)}, bluetooth.ConnectionParams{})
 
 		if err == nil {
-			bt.logger.Debug("Connected")
-
 			return dev, nil
 		}
 
@@ -250,14 +246,6 @@ func btNotifyTo(values chan<- []byte, done <-chan struct{}) func(buf []byte) {
 		case <-done:
 		}
 	}
-}
-
-// btWrite writes the data to the characteristic without waiting for a response. The writes are not logged.
-func btWrite(char bluetooth.DeviceCharacteristic, data []byte) error {
-
-	_, err := char.WriteWithoutResponse(data)
-
-	return err
 }
 
 // btSleep waits for d. It returns the error of ctx if that is done first.

@@ -24,27 +24,30 @@ const (
 	jkDefaultServicesTimeout  = 10 * time.Second
 	jkDefaultDiscoveryTimeout = 30 * time.Second
 
-	// jkDefaultInterval is the shortest time between the metrics that a stream sends.
-	jkDefaultInterval = 10 * time.Second
-
 	jkDefaultConnectAttempts = 3
 
 	jkCharacteristicUUID = "0000ffe1-0000-1000-8000-00805f9b34fb"
 
-	// jkNotificationBuffer is how many notifications can wait to be handled.
+	// jkNotificationBuffer is how many notifications can wait to be handled by Read.
 	jkNotificationBuffer = 64
 )
 
-// jkBmsBtDevice is a JK BMS that is read over Bluetooth LE. The BMS keeps sending its cell data once it is
-// asked for it, so the first read connects and subscribes in the background and every read returns the
-// latest record, until the device is closed. It creates the jkBmsBtConn with connect, which finds
-// the BMS and connects to it, and the connection does everything else.
+// jkBmsBtDevice is a JK BMS that is read over Bluetooth LE. It keeps nothing open between its calls. Both of them
+// do the same, they only differ in how long they stay:
+//
+//	Read:   connect, enable the notifications, get the device info, get the cell data, disable the notifications, disconnect.
+//	Stream: connect, enable the notifications, send the records as they arrive, disable the notifications, disconnect.
+//
+// Each of them does every step itself, in one method.
+//
+// The BMS only answers a cell data request after it has been asked for its device info, and goes on sending
+// cell data on its own after one request. Read is a plain sequence: it waits for each answer in turn. In Stream
+// the notification callback of the Bluetooth stack decodes the records and sends them on itself, on the goroutine
+// of the stack, and the method only sends the two requests and times out when the BMS goes silent.
 type jkBmsBtDevice struct {
 	// conf is the configuration with the defaults applied, see jkBmsBtResolveConf.
 	conf   conf.JkBmsBtConf
 	layout io.Layout
-
-	latest *latest
 
 	// bt finds and connects to the BMS, it logs to logger.
 	bt     *btClient
@@ -68,53 +71,20 @@ func NewJkBmsBtDevice(cfg conf.JkBmsBtConf, logger *slog.Logger) (Device, error)
 
 	logger = logger.With("component", "jk-bms-bt")
 
-	j := &jkBmsBtDevice{
+	return &jkBmsBtDevice{
 		conf:   cfg,
 		layout: layout,
 		bt:     newBtClient(logger),
 		logger: logger,
-	}
-
-	j.latest = newLatest(j.subscribe)
-
-	return j, nil
+	}, nil
 }
 
-// Read returns the device info together with the latest cell data record. The first read connects and
-// waits for the first record, the connection stays open for the reads after it until Close. When the
-// connection fails, the next read returns the error and the one after it connects again.
+// Read connects, asks the BMS for its device info and then for the cell data, returns both and disconnects. It does
+// what Stream does, and leaves after the first cell data record. It stops when ctx is done, returning its error.
 func (j *jkBmsBtDevice) Read(ctx context.Context) ([]metrics.Metric, error) {
-	return j.latest.Read(ctx)
-}
 
-// Close disconnects from the BMS.
-func (j *jkBmsBtDevice) Close() error {
-	return j.latest.Close()
-}
-
-// Interval is how often a stream takes the latest cell data record.
-func (j *jkBmsBtDevice) Interval() time.Duration {
-	return j.conf.Interval
-}
-
-// subscribe connects and sends the device info together with every cell data record that the BMS keeps
-// sending, until ctx is done or the connection fails.
-func (j *jkBmsBtDevice) subscribe(ctx context.Context, emit func([]metrics.Metric)) error {
-
-	conn, err := j.connect(ctx)
-
-	if err != nil {
-		return err
-	}
-
-	defer conn.Close()
-
-	return conn.stream(ctx, emit)
-}
-
-// connect finds the BMS, connects to it and returns the connection, which must be closed when it is
-// no longer needed. Like mpp-solar it does not pair, it only connects, retrying a few times.
-func (j *jkBmsBtDevice) connect(ctx context.Context) (*jkBmsBtConn, error) {
+	// 1. Connect. Like mpp-solar it does not pair, it only connects, retrying a few times.
+	j.logger.Debug("Connecting to JK BMS", "mac", j.conf.Mac)
 
 	dev, err := j.bt.connect(ctx, j.conf.Mac, j.conf.DiscoveryTimeout, j.conf.ConnectAttempts)
 
@@ -122,291 +92,141 @@ func (j *jkBmsBtDevice) connect(ctx context.Context) (*jkBmsBtConn, error) {
 		return nil, err
 	}
 
-	return newJkBmsBtConn(ctx, j.bt, dev, j.conf, j.layout)
-}
+	j.logger.Info("Connected to JK BMS", "mac", j.conf.Mac)
 
-// jkBmsBtConn is an open Bluetooth connection to a JK BMS. It sends the requests and passes the
-// notifications to a proto.JkBmsBtBinaryHandler, which handles the binary format.
-// It must be closed after use, which stops the notifications and disconnects.
-type jkBmsBtConn struct {
-	// conf is the configuration with the defaults applied, see jkBmsBtResolveConf.
-	conf    conf.JkBmsBtConf
-	handler *proto.JkBmsBtBinaryHandler
+	defer func() {
+		j.logger.Debug("Disconnecting from JK BMS", "mac", j.conf.Mac)
 
-	// bt finds the characteristics of the BMS, its logger is the one of the connection.
-	bt *btClient
+		if err := dev.Disconnect(); err != nil {
+			j.logger.Warn("Closing the connection failed", "error", fmt.Errorf("disconnect: %w", err))
+			return
+		}
 
-	// dev is the connected device. chars are the characteristics of the BMS. The older BLE module has one,
-	// the newer one has two with the same UUID: one that the commands are written to and one that
-	// sends the notifications. The library does not tell them apart, so notify and writer are the ones
-	// that worked when they were tried.
-	dev    bluetooth.Device
-	chars  []bluetooth.DeviceCharacteristic
-	notify bluetooth.DeviceCharacteristic
-	writer *bluetooth.DeviceCharacteristic
+		j.logger.Info("Disconnected from JK BMS", "mac", j.conf.Mac)
+	}()
 
-	// values delivers the notifications of char. The Bluetooth stack calls the notification callback
-	// on its own goroutine, which stops waiting for room in values when done is closed.
-	values chan []byte
-	done   chan struct{}
-
-	// What Close has to undo.
-	connected bool
-	notifying bool
-
-	notifications int
-	received      int
-}
-
-// newJkBmsBtConn starts the notifications of the BMS that dev is connected to. It takes over dev,
-// closing the connection disconnects it, and it is also disconnected when this fails.
-func newJkBmsBtConn(ctx context.Context, bt *btClient, dev bluetooth.Device, cfg conf.JkBmsBtConf, layout io.Layout) (*jkBmsBtConn, error) {
-
-	conn := &jkBmsBtConn{
-		conf:      cfg,
-		handler:   proto.NewJkBmsBtBinaryHandler(layout),
-		bt:        bt,
-		dev:       dev,
-		connected: true,
-	}
-
-	err := conn.startNotifications(ctx)
+	// The characteristics of the BMS. The older BLE module has one, the newer one has two with the same UUID: one
+	// that the commands are written to and one that sends the notifications. The library does not tell them
+	// apart, so each is tried until one works.
+	chars, err := j.bt.findCharacteristics(ctx, dev, jkCharacteristicUUID, j.conf.ServicesTimeout)
 
 	if err != nil {
-		conn.Close()
 		return nil, err
 	}
 
-	return conn, nil
-}
-
-// Close undoes the setup of the connection in reverse order: it stops the notifications, releases
-// the notification callback and disconnects. Only what was set up is undone. It goes on when a step
-// fails, logs the errors and also returns them. Closing again does nothing.
-func (conn *jkBmsBtConn) Close() error {
-
-	var errs []error
-
-	report := func(step string, err error) {
-		if err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", step, err))
-		}
-	}
-
-	if conn.notifying {
-		conn.notifying = false
-
-		conn.bt.logger.Debug("Stopping notifications")
-
-		report("stop notifications", conn.notify.EnableNotifications(nil))
-	}
-
-	if conn.done != nil {
-		close(conn.done)
-		conn.done = nil
-	}
-
-	if conn.connected {
-		conn.connected = false
-
-		conn.bt.logger.Debug("Disconnecting")
-
-		report("disconnect", conn.dev.Disconnect())
-	}
-
-	err := errors.Join(errs...)
-
-	if err != nil {
-		conn.bt.logger.Warn("Closing the connection failed", "error", err)
-	}
-
-	return err
-}
-
-// startNotifications finds the characteristics of the BMS and starts the notifications of the one that
-// sends them. Every step that worked is recorded in conn, so that Close knows what to undo if a later
-// step fails.
-func (conn *jkBmsBtConn) startNotifications(ctx context.Context) error {
-
-	chars, err := conn.bt.findCharacteristics(ctx, conn.dev, jkCharacteristicUUID, conn.conf.ServicesTimeout)
-
-	if err != nil {
-		return err
-	}
-
-	conn.chars = chars
-
+	// The notifications arrive on the goroutine of the Bluetooth stack, which puts them into values. Closing done
+	// stops it from waiting for room in values.
 	values := make(chan []byte, jkNotificationBuffer)
 	done := make(chan struct{})
 
-	conn.values = values
-	conn.done = done
-
-	notify := btNotifyTo(values, done)
-
-	var errs []error
-
-	// Enabling the notifications is a write to the device too.
-	conn.bt.logger.Debug("Starting notifications")
-
-	for _, char := range chars {
-
-		err := char.EnableNotifications(notify)
-
-		if err == nil {
-			conn.notify = char
-			conn.notifying = true
-
-			return nil
-		}
-
-		errs = append(errs, err)
-	}
-
-	return fmt.Errorf("none of the %d characteristics of the BMS sends notifications: %w", len(chars), errors.Join(errs...))
-}
-
-// readDeviceInfo asks the BMS for the device info record and waits for it. The BMS only answers
-// cell data requests after it has been asked for its device info.
-func (conn *jkBmsBtConn) readDeviceInfo(ctx context.Context) ([]metrics.Metric, error) {
-
-	conn.bt.logger.Debug("Requesting device info")
-
-	err := conn.send(conn.handler.InfoCommand())
+	notify, err := j.startNotifications(chars, btNotifyTo(values, done))
 
 	if err != nil {
 		return nil, err
 	}
 
-	info, err := conn.receive(ctx, "device info", conn.conf.InfoTimeout, conn.handler.GetInfo)
+	// The notifications are on, so they are disabled at the end, after done is closed, which is deferred next.
+	defer func() {
+		j.logger.Debug("Unsubscribing from JK BMS notifications", "mac", j.conf.Mac)
 
-	if err != nil {
-		return nil, err
-	}
-
-	conn.bt.logger.Debug("Received device info")
-
-	return info, nil
-}
-
-// requestCellData asks the BMS for the cell data record.
-func (conn *jkBmsBtConn) requestCellData() error {
-
-	// The BMS sends cell data on its own, drop what arrived before the request.
-	conn.discardPending()
-
-	conn.bt.logger.Debug("Requesting cell data")
-
-	return conn.send(conn.handler.CellDataCommand())
-}
-
-// stream reads the device info once, the BMS keeps sending the same, and then sends it together with
-// every cell data record.
-func (conn *jkBmsBtConn) stream(ctx context.Context, emit func([]metrics.Metric)) error {
-
-	info, err := conn.readDeviceInfo(ctx)
-
-	if err != nil {
-		return err
-	}
-
-	// One request is enough, after it the BMS goes on sending the cell data on its own.
-	err = conn.requestCellData()
-
-	if err != nil {
-		return err
-	}
-
-	return conn.streamCellData(ctx, info, emit)
-}
-
-// streamCellData sends every cell data record that arrives, with the device info in front, to emit.
-// It returns the error of receive, which is a timeout when the BMS stays silent for the cell data
-// timeout, so that the caller connects again.
-func (conn *jkBmsBtConn) streamCellData(ctx context.Context, info []metrics.Metric, emit func([]metrics.Metric)) error {
-
-	for {
-
-		cells, err := conn.receive(ctx, "cell data", conn.conf.CellDataTimeout, conn.handler.GetCellData)
-
-		if err != nil {
-			return err
-		}
-
-		emit(slices.Concat(info, cells))
-	}
-}
-
-// discardPending drops the notifications that were received but not handled yet and the records
-// that were handled but not taken.
-func (conn *jkBmsBtConn) discardPending() {
-
-	for {
-		select {
-		case <-conn.values:
-		default:
-			conn.handler.Discard()
+		if err := notify.EnableNotifications(nil); err != nil {
+			j.logger.Warn("Closing the connection failed", "error", fmt.Errorf("stop notifications: %w", err))
 			return
 		}
-	}
-}
 
-// send writes the command without waiting for a response, like the BMS expects it. The first time it
-// tries the characteristics until one accepts the write and then keeps using that one.
-func (conn *jkBmsBtConn) send(command []byte) error {
+		j.logger.Info("Unsubscribed from JK BMS notifications", "mac", j.conf.Mac)
+	}()
 
-	if conn.writer != nil {
+	defer close(done)
 
-		err := btWrite(*conn.writer, command)
+	handler := proto.NewJkBmsBtBinaryHandler(j.layout)
 
-		if err != nil {
-			return fmt.Errorf("write command % x: %w", command, err)
-		}
+	// Ask for the device info, then for the cell data, and wait for the first record. The BMS stays silent too
+	// long when it does not send the device info within the info timeout, or the cell data within the cell data
+	// timeout from the request. This is the loop of Stream, which leaves after the first record.
+	j.logger.Debug("Requesting device info")
 
-		conn.bt.logger.Debug("Sent a command", "bytes", len(command))
+	writer, err := j.sendCommand(chars, handler.InfoCommand())
 
-		return nil
-	}
-
-	var errs []error
-
-	for _, char := range conn.chars {
-
-		err := btWrite(char, command)
-
-		if err == nil {
-			conn.writer = &char
-
-			conn.bt.logger.Debug("Sent a command", "bytes", len(command))
-
-			return nil
-		}
-
-		errs = append(errs, err)
+	if err != nil {
+		return nil, err
 	}
 
-	return fmt.Errorf("write command % x: %w", command, errors.Join(errs...))
-}
+	// The characteristic that accepted the write is the one to write to from now on.
+	chars = []bluetooth.DeviceCharacteristic{*writer}
 
-// receive passes the notifications to the binary handler until take returns data.
-// what names the data in the log and the errors.
-func (conn *jkBmsBtConn) receive(ctx context.Context, what string, wait time.Duration, take func() ([]metrics.Metric, bool)) ([]metrics.Metric, error) {
-
-	timeout := time.NewTimer(wait)
+	timeout := time.NewTimer(j.conf.InfoTimeout)
 	defer timeout.Stop()
 
-	for {
-		if data, ok := take(); ok {
-			return data, nil
-		}
+	waiting := "device info"
 
+	var (
+		info          []metrics.Metric
+		haveInfo      bool
+		notifications int
+		received      int
+	)
+
+	for {
 		select {
 
-		case value := <-conn.values:
-			conn.handle(value)
+		case value := <-values:
+
+			notifications++
+			received += len(value)
+
+			// Only the size is logged, never the data.
+			j.logger.Debug("Received a notification", "bytes", len(value))
+
+			handler.Push(value)
+
+			// Until the device info is there, only that is decoded.
+			if !haveInfo {
+
+				var ok bool
+
+				info, ok = handler.GetInfo()
+
+				if !ok {
+					continue
+				}
+
+				haveInfo = true
+
+				// The BMS sends cell data on its own, drop what arrived before the request for it. The loop is the
+				// only reader of values, so a receive after the check cannot block.
+				for len(values) > 0 {
+					<-values
+				}
+
+				handler.Discard()
+
+				j.logger.Debug("Requesting cell data")
+
+				// One request is enough, after it the BMS goes on sending the cell data on its own.
+				_, err := j.sendCommand(chars, handler.CellDataCommand())
+
+				if err != nil {
+					return nil, err
+				}
+
+				waiting = "cell data"
+				timeout.Reset(j.conf.CellDataTimeout)
+
+				continue
+			}
+
+			cells, ok := handler.GetCellData()
+
+			if !ok {
+				continue
+			}
+
+			// The first record is the result. Disconnecting is what the deferred functions do.
+			return slices.Concat(info, cells), nil
 
 		case <-timeout.C:
-			return nil, fmt.Errorf("timeout waiting for %s, received %d notifications (%d bytes) so far", what, conn.notifications, conn.received)
+			return nil, fmt.Errorf("timeout waiting for %s, received %d notifications (%d bytes) so far", waiting, notifications, received)
 
 		case <-ctx.Done():
 			return nil, ctx.Err()
@@ -414,16 +234,226 @@ func (conn *jkBmsBtConn) receive(ctx context.Context, what string, wait time.Dur
 	}
 }
 
-// handle passes the data of a notification to the binary handler.
-func (conn *jkBmsBtConn) handle(value []byte) {
+// Stream connects and passes every cell data record to emit, as the BMS sends them, with the device info in front,
+// until ctx is done or the stream fails. Nothing is emitted before the first cell data record. It disconnects before it returns. It returns nil when ctx is done and
+// the error when the stream fails, which includes a BMS that stays silent for the info timeout or the cell data
+// timeout. It blocks until then.
+//
+// emit is called on the goroutine of Stream, one call at a time, and never after Stream has returned. The
+// notification callback of the Bluetooth stack only puts the data into a channel, which Stream reads and decodes,
+// so an emit that is slow holds up the stack only when jkNotificationBuffer notifications are waiting.
+func (j *jkBmsBtDevice) Stream(ctx context.Context, emit func([]metrics.Metric)) error {
 
-	conn.notifications++
-	conn.received += len(value)
+	// fail is nil for a run that ctx ended, which is not a failure.
+	fail := func(err error) error {
+		if ctx.Err() != nil {
+			return nil
+		}
 
-	// Only the size is logged, never the data.
-	conn.bt.logger.Debug("Received a notification", "bytes", len(value))
+		return err
+	}
 
-	conn.handler.Push(value)
+	// Connect. Like mpp-solar it does not pair, it only connects, retrying a few times.
+	j.logger.Debug("Connecting to JK BMS", "mac", j.conf.Mac)
+
+	dev, err := j.bt.connect(ctx, j.conf.Mac, j.conf.DiscoveryTimeout, j.conf.ConnectAttempts)
+
+	if err != nil {
+		return fail(err)
+	}
+
+	j.logger.Info("Connected to JK BMS", "mac", j.conf.Mac)
+
+	defer func() {
+		j.logger.Debug("Disconnecting from JK BMS", "mac", j.conf.Mac)
+
+		if err := dev.Disconnect(); err != nil {
+			j.logger.Warn("Closing the connection failed", "error", fmt.Errorf("disconnect: %w", err))
+			return
+		}
+
+		j.logger.Info("Disconnected from JK BMS", "mac", j.conf.Mac)
+	}()
+
+	// The notifications arrive on the goroutine of the Bluetooth stack, whose callback only puts them into values.
+	// The loop below does the rest. Closing done stops the callback from waiting for room in values.
+	values := make(chan []byte, jkNotificationBuffer)
+	done := make(chan struct{})
+
+	handler := proto.NewJkBmsBtBinaryHandler(j.layout)
+
+	// The characteristics of the BMS. The older BLE module has one, the newer one has two with the same UUID: one
+	// that the commands are written to and one that sends the notifications. The library does not tell them
+	// apart, so each is tried until one works.
+	chars, err := j.bt.findCharacteristics(ctx, dev, jkCharacteristicUUID, j.conf.ServicesTimeout)
+
+	if err != nil {
+		return fail(err)
+	}
+
+	notify, err := j.startNotifications(chars, btNotifyTo(values, done))
+
+	if err != nil {
+		return fail(err)
+	}
+
+	// The notifications are on, so they are disabled at the end, after done is closed, which is deferred next.
+	defer func() {
+		j.logger.Debug("Unsubscribing from JK BMS notifications", "mac", j.conf.Mac)
+
+		if err := notify.EnableNotifications(nil); err != nil {
+			j.logger.Warn("Closing the connection failed", "error", fmt.Errorf("stop notifications: %w", err))
+			return
+		}
+
+		j.logger.Info("Unsubscribed from JK BMS notifications", "mac", j.conf.Mac)
+	}()
+
+	defer close(done)
+
+	// Ask for the device info, then for the cell data, and wait while the records are sent. The BMS stays silent
+	// too long when it does not send the device info within the info timeout, or the cell data within the cell
+	// data timeout from the request and from every record.
+	j.logger.Debug("Requesting device info")
+
+	writer, err := j.sendCommand(chars, handler.InfoCommand())
+
+	if err != nil {
+		return fail(err)
+	}
+
+	// The characteristic that accepted the write is the one to write to from now on.
+	chars = []bluetooth.DeviceCharacteristic{*writer}
+
+	timeout := time.NewTimer(j.conf.InfoTimeout)
+	defer timeout.Stop()
+
+	waiting := "device info"
+
+	var (
+		info          []metrics.Metric
+		haveInfo      bool
+		notifications int
+		received      int
+	)
+
+	for {
+		select {
+
+		case value := <-values:
+
+			notifications++
+			received += len(value)
+
+			// Only the size is logged, never the data.
+			j.logger.Debug("Received a notification", "bytes", len(value))
+
+			handler.Push(value)
+
+			// Until the device info is there, only that is decoded.
+			if !haveInfo {
+
+				var ok bool
+
+				info, ok = handler.GetInfo()
+
+				if !ok {
+					continue
+				}
+
+				haveInfo = true
+
+				// The BMS sends cell data on its own, drop what arrived before the request for it. The loop is the
+				// only reader of values, so a receive after the check cannot block.
+				for len(values) > 0 {
+					<-values
+				}
+
+				handler.Discard()
+
+				j.logger.Debug("Requesting cell data")
+
+				// One request is enough, after it the BMS goes on sending the cell data on its own.
+				_, err := j.sendCommand(chars, handler.CellDataCommand())
+
+				if err != nil {
+					return fail(err)
+				}
+
+				waiting = "cell data"
+				timeout.Reset(j.conf.CellDataTimeout)
+
+				continue
+			}
+
+			for {
+
+				cells, ok := handler.GetCellData()
+
+				if !ok {
+					break
+				}
+
+				timeout.Reset(j.conf.CellDataTimeout)
+
+				emit(slices.Concat(info, cells))
+			}
+
+		case <-timeout.C:
+			return fail(fmt.Errorf("timeout waiting for %s, received %d notifications (%d bytes) so far", waiting, notifications, received))
+
+		case <-ctx.Done():
+			return nil
+		}
+	}
+}
+
+// startNotifications enables the notifications of the first characteristic of the BMS that accepts them and
+// returns it. The Bluetooth stack passes the notifications to notify, on its own goroutine. Enabling the
+// notifications is a write to the device too.
+func (j *jkBmsBtDevice) startNotifications(chars []bluetooth.DeviceCharacteristic, notify func(buf []byte)) (*bluetooth.DeviceCharacteristic, error) {
+
+	j.logger.Debug("Subscribing to JK BMS notifications", "mac", j.conf.Mac)
+
+	var errs []error
+
+	for _, char := range chars {
+
+		err := char.EnableNotifications(notify)
+
+		if err == nil {
+			j.logger.Info("Subscribed to JK BMS notifications", "mac", j.conf.Mac)
+
+			return &char, nil
+		}
+
+		errs = append(errs, err)
+	}
+
+	return nil, fmt.Errorf("none of the %d characteristics of the BMS sends notifications: %w", len(chars), errors.Join(errs...))
+}
+
+// sendCommand writes the command to the characteristics of the BMS without waiting for a response, like the BMS expects
+// it. It tries them in turn until one accepts the write, the one that sends the notifications may not, and
+// returns that one.
+func (j *jkBmsBtDevice) sendCommand(chars []bluetooth.DeviceCharacteristic, command []byte) (*bluetooth.DeviceCharacteristic, error) {
+
+	var errs []error
+
+	for _, char := range chars {
+
+		_, err := char.WriteWithoutResponse(command)
+
+		if err == nil {
+			j.logger.Debug("Sent a command", "bytes", len(command))
+
+			return &char, nil
+		}
+
+		errs = append(errs, err)
+	}
+
+	return nil, fmt.Errorf("write command % x: %w", command, errors.Join(errs...))
 }
 
 // jkBmsBtResolveConf validates the configuration and sets the default for every timeout and
@@ -439,7 +469,6 @@ func jkBmsBtResolveConf(cfg conf.JkBmsBtConf) (conf.JkBmsBtConf, error) {
 		{"cell_data_timeout", &cfg.CellDataTimeout, jkDefaultCellDataTimeout},
 		{"services_timeout", &cfg.ServicesTimeout, jkDefaultServicesTimeout},
 		{"discovery_timeout", &cfg.DiscoveryTimeout, jkDefaultDiscoveryTimeout},
-		{"interval", &cfg.Interval, jkDefaultInterval},
 	}
 
 	for _, d := range durations {

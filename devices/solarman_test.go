@@ -7,6 +7,7 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -42,10 +43,21 @@ type fakeLogger struct {
 	// inverter that does not have them, when it is not 0.
 	rejectFrom uint16
 
+	// beat makes it send a heartbeat of its own at this interval, on every connection, when it is not 0.
+	beat time.Duration
+
 	accepts   atomic.Int32
 	requests  atomic.Int32
 	largest   atomic.Int32 // the most registers that a request asked for
 	timeReply atomic.Int32 // the answers to the frames of its own that it got
+
+	// repliesAtFifthRequest is the number of answers to its own frames that it had got when the fifth request
+	// came, which is the first one of the second read of a model with four blocks.
+	repliesAtFifthRequest atomic.Int32
+
+	// conns are the connections that it accepted, closeConns closes them.
+	mu    sync.Mutex
+	conns []net.Conn
 }
 
 func newFakeLogger(t *testing.T) *fakeLogger {
@@ -77,13 +89,51 @@ func (l *fakeLogger) accept() {
 
 		l.accepts.Add(1)
 
+		l.mu.Lock()
+		l.conns = append(l.conns, conn)
+		l.mu.Unlock()
+
 		go l.serve(conn)
+	}
+}
+
+// closeConns closes the connections from the side of the logger.
+func (l *fakeLogger) closeConns() {
+
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	for _, conn := range l.conns {
+		_ = conn.Close()
 	}
 }
 
 func (l *fakeLogger) serve(conn net.Conn) {
 
 	defer conn.Close()
+
+	if l.beat > 0 {
+
+		done := make(chan struct{})
+		defer close(done)
+
+		go func() {
+
+			ticker := time.NewTicker(l.beat)
+			defer ticker.Stop()
+
+			for {
+				select {
+				case <-done:
+					return
+				case <-ticker.C:
+					if _, err := conn.Write(fakeV5(0x47, 1, 0xb5b50aa2, []byte{0})); err != nil {
+						return
+					}
+				}
+			}
+		}()
+	}
 
 	var assembler proto.SolarmanV5Assembler
 
@@ -104,7 +154,9 @@ func (l *fakeLogger) serve(conn net.Conn) {
 				continue
 			}
 
-			l.requests.Add(1)
+			if l.requests.Add(1) == 5 {
+				l.repliesAtFifthRequest.Store(l.timeReply.Load())
+			}
 
 			if l.silent {
 				continue
@@ -422,11 +474,37 @@ func TestSolarmanDeviceReadMisbehavingLogger(t *testing.T) {
 	})
 }
 
-func TestSolarmanDeviceStream(t *testing.T) {
+// Every read connects and disconnects after it, so that the data logger is free for others in between.
+func TestSolarmanDeviceReadConnectsEveryTime(t *testing.T) {
 
-	// stream collects the number of emits that it is told to and stops.
-	stream := func(t *testing.T, cfg conf.SolarmanConf, emits int) [][]metrics.Metric {
-		t.Helper()
+	logger := newFakeLogger(t)
+
+	device, err := NewSolarmanDevice(logger.config(), discardLog)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for range 3 {
+		if _, err := device.Read(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if got := logger.accepts.Load(); got != 3 {
+		t.Errorf("got %d connections, want one for every read", got)
+	}
+}
+
+// The Stream method of the device connects once and keeps the connection for all the reads.
+func TestSolarmanDeviceStreamMethod(t *testing.T) {
+
+	t.Run("keeps one connection open for all the reads", func(t *testing.T) {
+
+		logger := newFakeLogger(t)
+
+		cfg := logger.config()
+		cfg.Interval = 5 * time.Millisecond
 
 		device, err := NewSolarmanDevice(cfg, discardLog)
 
@@ -439,49 +517,18 @@ func TestSolarmanDeviceStream(t *testing.T) {
 
 		var emitted [][]metrics.Metric
 
-		err = Stream(ctx, device, func(metrics []metrics.Metric) {
+		err = device.(*solarmanDevice).Stream(ctx, func(metrics []metrics.Metric) {
 
 			emitted = append(emitted, metrics)
 
-			if len(emitted) == emits {
+			if len(emitted) == 3 {
 				cancel()
 			}
 		})
 
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("got error %v, a stopped stream has none", err)
 		}
-
-		return emitted
-	}
-
-	t.Run("connects for every read", func(t *testing.T) {
-
-		logger := newFakeLogger(t)
-
-		cfg := logger.config()
-		cfg.Interval = 5 * time.Millisecond
-
-		emitted := stream(t, cfg, 3)
-
-		if len(emitted) != 3 {
-			t.Fatalf("got %d emits", len(emitted))
-		}
-
-		if got := logger.accepts.Load(); got != 3 {
-			t.Errorf("got %d connections, want one for every read", got)
-		}
-	})
-
-	t.Run("keeps one connection open when the configuration says so", func(t *testing.T) {
-
-		logger := newFakeLogger(t)
-
-		cfg := logger.config()
-		cfg.Interval = 5 * time.Millisecond
-		cfg.KeepOpen = true
-
-		emitted := stream(t, cfg, 3)
 
 		if len(emitted) != 3 {
 			t.Fatalf("got %d emits", len(emitted))
@@ -497,55 +544,14 @@ func TestSolarmanDeviceStream(t *testing.T) {
 		}
 	})
 
-	t.Run("a kept connection that fails is opened again by the next read and closed with the device", func(t *testing.T) {
-
-		logger := newFakeLogger(t)
-
-		cfg := logger.config()
-		cfg.KeepOpen = true
-
-		device, _ := NewSolarmanDevice(cfg, discardLog)
-		s := device.(*solarmanDevice)
-
-		if _, err := device.Read(context.Background()); err != nil {
-			t.Fatal(err)
-		}
-
-		// The logger drops the connection, the read on it fails.
-		_ = s.conn.conn.Close()
-
-		if _, err := device.Read(context.Background()); err == nil {
-			t.Fatal("a read on a closed connection must fail")
-		}
-
-		if s.conn != nil {
-			t.Error("the connection that failed is still kept")
-		}
-
-		if _, err := device.Read(context.Background()); err != nil {
-			t.Fatal(err)
-		}
-
-		if got := logger.accepts.Load(); got != 2 {
-			t.Errorf("got %d connections, want 2", got)
-		}
-
-		if err := s.Close(); err != nil || s.conn != nil {
-			t.Errorf("close: %v, connection %v", err, s.conn)
-		}
-	})
-
-	t.Run("a connection that fails ends the stream with the error", func(t *testing.T) {
+	t.Run("a read that fails ends the stream with the error", func(t *testing.T) {
 
 		logger := newFakeLogger(t)
 		logger.exception = 2
 
-		cfg := logger.config()
-		cfg.KeepOpen = true
+		device, _ := NewSolarmanDevice(logger.config(), discardLog)
 
-		device, _ := NewSolarmanDevice(cfg, discardLog)
-
-		err := Stream(context.Background(), device, func([]metrics.Metric) {
+		err := device.(*solarmanDevice).Stream(context.Background(), func([]metrics.Metric) {
 			t.Error("nothing was read")
 		})
 
@@ -556,41 +562,138 @@ func TestSolarmanDeviceStream(t *testing.T) {
 		}
 	})
 
+	t.Run("a logger that cannot be reached", func(t *testing.T) {
+
+		logger := newFakeLogger(t)
+		cfg := logger.config()
+
+		logger.listener.Close()
+
+		device, _ := NewSolarmanDevice(cfg, discardLog)
+
+		err := device.(*solarmanDevice).Stream(context.Background(), func([]metrics.Metric) {
+			t.Error("nothing was read")
+		})
+
+		if err == nil || !strings.Contains(err.Error(), "connect to") {
+			t.Errorf("got error %v, want one about the connection", err)
+		}
+	})
+
 	t.Run("stops with the context while the logger is silent", func(t *testing.T) {
 
-		for _, keepOpen := range []bool{false, true} {
+		logger := newFakeLogger(t)
+		logger.silent = true
 
-			logger := newFakeLogger(t)
-			logger.silent = true
+		device, _ := NewSolarmanDevice(logger.config(), discardLog)
 
-			cfg := logger.config()
-			cfg.KeepOpen = keepOpen
+		ctx, cancel := context.WithCancel(context.Background())
 
-			device, _ := NewSolarmanDevice(cfg, discardLog)
+		done := make(chan error, 1)
 
-			ctx, cancel := context.WithCancel(context.Background())
+		go func() {
+			done <- device.(*solarmanDevice).Stream(ctx, func([]metrics.Metric) {})
+		}()
 
-			done := make(chan error, 1)
+		// Wait until the request has been sent, so that the stream is waiting for the answer.
+		for logger.requests.Load() == 0 {
+			time.Sleep(time.Millisecond)
+		}
 
-			go func() {
-				done <- Stream(ctx, device, func([]metrics.Metric) {})
-			}()
+		cancel()
 
-			// Wait until the request has been sent, so that the stream is waiting for the answer.
-			for logger.requests.Load() == 0 {
-				time.Sleep(time.Millisecond)
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Errorf("got error %v, a stopped stream has none", err)
 			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("the stream did not stop")
+		}
+	})
+}
 
-			cancel()
+// While the Stream method waits for the next read, it answers the frames that the logger sends by itself and
+// notices that the logger closes the connection.
+func TestSolarmanDeviceStreamKeepAlive(t *testing.T) {
 
-			select {
-			case err := <-done:
-				if err != nil {
-					t.Errorf("keep open %v: got error %v, a stopped stream has none", keepOpen, err)
+	t.Run("answers the heartbeats of the logger between the reads", func(t *testing.T) {
+
+		logger := newFakeLogger(t)
+		logger.beat = 10 * time.Millisecond
+
+		cfg := logger.config()
+		cfg.Interval = 200 * time.Millisecond
+
+		device, err := NewSolarmanDevice(cfg, discardLog)
+
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+
+		emits := 0
+
+		err = device.(*solarmanDevice).Stream(ctx, func([]metrics.Metric) {
+
+			if emits++; emits == 2 {
+				cancel()
+			}
+		})
+
+		if err != nil {
+			t.Fatalf("got error %v, a stopped stream has none", err)
+		}
+
+		// About twenty heartbeats came during the wait. They were answered then, not by the next read, which
+		// had not started when the fifth request came.
+		if got := logger.repliesAtFifthRequest.Load(); got < 5 {
+			t.Errorf("got %d answers to the heartbeats before the second read, want at least 5", got)
+		}
+	})
+
+	t.Run("a connection that the logger closes between the reads ends the stream at once", func(t *testing.T) {
+
+		logger := newFakeLogger(t)
+
+		cfg := logger.config()
+		cfg.Interval = time.Minute
+
+		device, _ := NewSolarmanDevice(cfg, discardLog)
+
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+
+		first := make(chan struct{}, 1)
+		done := make(chan error, 1)
+
+		go func() {
+			done <- device.(*solarmanDevice).Stream(ctx, func([]metrics.Metric) {
+
+				select {
+				case first <- struct{}{}:
+				default:
 				}
-			case <-time.After(5 * time.Second):
-				t.Fatalf("keep open %v: the stream did not stop", keepOpen)
+			})
+		}()
+
+		select {
+		case <-first:
+		case <-time.After(5 * time.Second):
+			t.Fatal("nothing was read")
+		}
+
+		logger.closeConns()
+
+		select {
+		case err := <-done:
+			if err == nil {
+				t.Error("a connection that is closed must end the stream with an error")
 			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("the stream did not notice that the connection was closed")
 		}
 	})
 }
@@ -639,7 +742,6 @@ func TestSolarmanResolveConf(t *testing.T) {
 			MaxRegisters: 16,
 			Timeout:      time.Second,
 			Interval:     2 * time.Second,
-			KeepOpen:     true,
 		}
 
 		got, err := solarmanResolveConf(cfg)
@@ -1144,86 +1246,4 @@ func TestSolarmanMaxRegisters(t *testing.T) {
 	if got := values["bms_soc"]; got != uint16(80) {
 		t.Errorf("bms_soc: got %v", got)
 	}
-}
-
-// deviceAt is the device of the data logger at the host, port 8899. Locking its endpoint needs nothing else.
-func deviceAt(host string) *solarmanDevice {
-	return &solarmanDevice{conf: conf.SolarmanConf{Address: host, Port: 8899}}
-}
-
-func TestSolarmanLockEndpoint(t *testing.T) {
-
-	t.Run("a second device waits for the first and goes on after it", func(t *testing.T) {
-
-		first, err := deviceAt("192.0.2.1").lockEndpoint(context.Background())
-
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		acquired := make(chan struct{})
-
-		go func() {
-			second, err := deviceAt("192.0.2.1").lockEndpoint(context.Background())
-
-			if err == nil {
-				close(acquired)
-				second()
-			}
-		}()
-
-		select {
-		case <-acquired:
-			t.Fatal("the second device did not wait")
-		case <-time.After(50 * time.Millisecond):
-		}
-
-		first()
-
-		select {
-		case <-acquired:
-		case <-time.After(5 * time.Second):
-			t.Fatal("the second device is still waiting after the first was done")
-		}
-	})
-
-	t.Run("a device that waits stops with its context", func(t *testing.T) {
-
-		unlock, err := deviceAt("192.0.2.2").lockEndpoint(context.Background())
-
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		defer unlock()
-
-		ctx, cancel := context.WithCancel(context.Background())
-		cancel()
-
-		if _, err := deviceAt("192.0.2.2").lockEndpoint(ctx); !errors.Is(err, context.Canceled) {
-			t.Errorf("got error %v, want %v", err, context.Canceled)
-		}
-	})
-
-	t.Run("other data loggers are not held up", func(t *testing.T) {
-
-		first, err := deviceAt("192.0.2.3").lockEndpoint(context.Background())
-
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		defer first()
-
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-
-		other, err := deviceAt("192.0.2.4").lockEndpoint(ctx)
-
-		if err != nil {
-			t.Fatalf("a device of another logger had to wait: %v", err)
-		}
-
-		other()
-	})
 }

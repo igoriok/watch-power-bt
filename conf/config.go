@@ -16,8 +16,17 @@ const (
 
 // RootConf is the root of the YAML configuration file.
 type RootConf struct {
+	Log     LogConf     `yaml:"log"`
 	Output  OutputConf  `yaml:"output"`
 	Devices DevicesConf `yaml:"devices"`
+}
+
+// LogConf holds the settings of the log.
+type LogConf struct {
+
+	// Level is the lowest level that is logged: debug, info, warn or error. A value that is not set (empty) is info.
+	// The --log-level flag wins over it.
+	Level string `yaml:"level"`
 }
 
 // OutputConf holds the settings of the outputs.
@@ -61,10 +70,6 @@ type JkBmsBtConf struct {
 	ServicesTimeout  time.Duration `yaml:"services_timeout"`
 	DiscoveryTimeout time.Duration `yaml:"discovery_timeout"`
 
-	// Interval is how often a stream takes the latest of the records that the BMS keeps sending, the ones
-	// in between are skipped. A value that is not set (zero) uses the default of the device.
-	Interval time.Duration `yaml:"interval"`
-
 	// ConnectAttempts is how many times to try to connect. A value that is not set (zero) uses the default of the device.
 	ConnectAttempts int `yaml:"connect_attempts"`
 }
@@ -101,10 +106,6 @@ type SolarmanConf struct {
 
 	// Interval is how often a stream reads the inverter. A value that is not set (zero) uses the default of the device.
 	Interval time.Duration `yaml:"interval"`
-
-	// KeepOpen makes a stream use one connection for all its reads instead of connecting for every read.
-	// Some data loggers only allow one connection at a time, which is then not available to others.
-	KeepOpen bool `yaml:"keep_open"`
 }
 
 func (SolarmanConf) DeviceType() string { return DeviceTypeSolarman }
