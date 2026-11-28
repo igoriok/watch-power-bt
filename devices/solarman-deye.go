@@ -2,6 +2,7 @@ package devices
 
 import (
 	"encoding/binary"
+	"time"
 
 	"watch-power-bt/io"
 	"watch-power-bt/metrics"
@@ -19,8 +20,19 @@ type solarmanBlock struct {
 	// management system. When the inverter answers a request for it with an exception, it is skipped.
 	optional bool
 
+	// interval is the shortest time between two reads of the block in a stream. A block without one is read in
+	// every cycle of the stream, which is every interval of the configuration.
+	interval time.Duration
+
 	layout io.Layout
 }
+
+// How often a stream reads the blocks that change slowly. ha-solarman reads the data of the battery management
+// system once a minute, and its meter data, which are energy counters like the energy block, every 30 seconds.
+const (
+	solarmanDeyeBMSInterval    = time.Minute
+	solarmanDeyeEnergyInterval = 30 * time.Second
+)
 
 // The models whose registers are known, the single-phase hybrid inverters of Deye (which Sunsynk sells as well).
 // Their registers differ in a few places, so each model has its own.
@@ -134,6 +146,7 @@ func solarmanDeyeBlocks(v solarmanDeyeVariant) []solarmanBlock {
 	return []solarmanBlock{
 		solarmanDeyeState(),
 		solarmanDeyeEnergy(v),
+		solarmanDeyePV(v),
 		solarmanDeyeLive(v),
 		solarmanDeyeBMS(),
 	}
@@ -156,17 +169,14 @@ func solarmanDeyeState() solarmanBlock {
 	}
 }
 
-// solarmanDeyeEnergy is the block of the energy of the day and in total, the PV strings and the temperatures,
-// registers 70 to 112, or to 114 with a third PV string.
+// solarmanDeyeEnergy is the block of the energy of the day and in total, the frequency of the grid and the
+// temperatures, registers 70 to 108. It changes slowly, so a stream reads it less often.
 func solarmanDeyeEnergy(v solarmanDeyeVariant) solarmanBlock {
 
-	const start = 70
-
-	last := uint16(112)
-
-	if v.pv3 {
-		last = 114
-	}
+	const (
+		start = 70
+		last  = 108
+	)
 
 	kwh := func(name, description string) metrics.Def {
 		return metrics.NewGauge(name, description, "%.1f kWh")
@@ -195,13 +205,35 @@ func solarmanDeyeEnergy(v solarmanDeyeVariant) solarmanBlock {
 		solarmanRegister(start, 91, solarmanTemperature, metrics.NewGauge("ac_temperature", "Temperature of the AC side of the inverter", "%.1f °C")),
 		solarmanEnergy32(start, 96, 97, 10, total("total_pv_energy", "Energy of the PV strings in total")),
 		solarmanRegister(start, 108, io.UInt16BEDiv(10), kwh("day_pv_energy", "Energy of the PV strings today")),
+	)
+
+	return solarmanBlock{
+		function: proto.ModbusReadHoldingRegisters,
+		start:    start,
+		count:    last - start + 1,
+		interval: solarmanDeyeEnergyInterval,
+		layout:   layout,
+	}
+}
+
+// solarmanDeyePV is the block of the voltage and the current of the PV strings, registers 109 to 112, or to 114
+// with a third PV string. They follow the sun, so a stream reads them in every cycle.
+func solarmanDeyePV(v solarmanDeyeVariant) solarmanBlock {
+
+	const start = 109
+
+	last := uint16(112)
+
+	layout := io.Layout{
 		solarmanRegister(start, 109, io.UInt16BEDiv(10), metrics.NewGauge("pv1_voltage", "Voltage of the first PV string", "%.1f V")),
 		solarmanRegister(start, 110, io.UInt16BEDiv(10), metrics.NewGauge("pv1_current", "Current of the first PV string", "%.1f A")),
 		solarmanRegister(start, 111, io.UInt16BEDiv(10), metrics.NewGauge("pv2_voltage", "Voltage of the second PV string", "%.1f V")),
 		solarmanRegister(start, 112, io.UInt16BEDiv(10), metrics.NewGauge("pv2_current", "Current of the second PV string", "%.1f A")),
-	)
+	}
 
 	if v.pv3 {
+		last = 114
+
 		layout = append(layout,
 			solarmanRegister(start, 113, io.UInt16BEDiv(10), metrics.NewGauge("pv3_voltage", "Voltage of the third PV string", "%.1f V")),
 			solarmanRegister(start, 114, io.UInt16BEDiv(10), metrics.NewGauge("pv3_current", "Current of the third PV string", "%.1f A")),
@@ -316,6 +348,7 @@ func solarmanDeyeBMS() solarmanBlock {
 		start:    start,
 		count:    319 - start + 1,
 		optional: true,
+		interval: solarmanDeyeBMSInterval,
 		layout: io.Layout{
 			solarmanRegister(start, 312, io.UInt16BEDiv(100), metrics.NewGauge("bms_charge_voltage", "Voltage that the battery management system wants the battery charged with", "%.2f V")),
 			solarmanRegister(start, 313, io.UInt16BEDiv(100), metrics.NewGauge("bms_discharge_voltage", "Voltage that the battery management system allows the battery to be discharged to", "%.2f V")),

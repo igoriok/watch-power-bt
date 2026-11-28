@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"net"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -88,6 +89,10 @@ func (s *solarmanDevice) Read(ctx context.Context) ([]metrics.Metric, error) {
 // read fails. It closes the connection before it returns. It returns nil when ctx is done and the error when
 // the stream fails, which is then started again by the caller. It blocks until then.
 //
+// A block of registers that has an interval of its own, like the data of the battery management system, is read
+// less often than the others. What it gave last is passed to emit with the others every time, so that every emit
+// has the metrics of all the blocks.
+//
 // emit is called on the goroutine of Stream, one call at a time. The connection stays open for the whole stream.
 // Between the reads the frames that the data logger sends by itself, like its heartbeats, are answered, and a
 // connection that it closes ends the stream at once.
@@ -111,21 +116,44 @@ func (s *solarmanDevice) Stream(ctx context.Context, emit func([]metrics.Metric)
 
 	defer conn.Close()
 
+	// latest is what every block gave when it was read last, by the start of the block. next is when each block is
+	// read again, a block that is not in it has not been read yet.
+	latest := map[uint16][]metrics.Metric{}
+	next := map[uint16]time.Time{}
+
 	for {
 
 		started := time.Now()
 
-		list, err := conn.read(ctx, s.wanted(), s.markUnsupported)
+		due := s.due(s.wanted(), next, started)
 
-		if err != nil {
-			return fail(err)
+		if len(due) > 0 {
+
+			parts, err := conn.readBlocks(ctx, due, s.markUnsupported)
+
+			if err != nil {
+				return fail(err)
+			}
+
+			for i, block := range due {
+				latest[block.start] = parts[i]
+				next[block.start] = started.Add(block.interval)
+			}
+
+			// The blocks that were not read this time are in it with what they gave before. A block that turned out
+			// not to be there is not wanted anymore.
+			var list []metrics.Metric
+
+			for _, block := range s.wanted() {
+				list = append(list, latest[block.start]...)
+			}
+
+			emit(list)
 		}
-
-		emit(list)
 
 		// The next read starts an interval after the start of this one, at once when this one took longer. The data
 		// logger is answered meanwhile, it closes a connection that does not answer its heartbeats.
-		err = conn.keepAlive(ctx, max(0, s.conf.Interval-time.Since(started)))
+		err := conn.keepAlive(ctx, max(0, s.conf.Interval-time.Since(started)))
 
 		if err != nil {
 			return fail(err)
@@ -135,6 +163,23 @@ func (s *solarmanDevice) Stream(ctx context.Context, emit func([]metrics.Metric)
 			return nil
 		}
 	}
+}
+
+// due returns the blocks that a cycle of a stream reads: the ones whose next time, in next by the start of the block,
+// is at most half an interval away, which makes a block that has an interval of its own be read in the cycle
+// that is closest to the end of that interval. A block with no interval, or that is not in next, is read in every cycle.
+func (s *solarmanDevice) due(blocks []solarmanBlock, next map[uint16]time.Time, now time.Time) []solarmanBlock {
+
+	var due []solarmanBlock
+
+	for _, block := range blocks {
+
+		if next[block.start].Sub(now) <= s.conf.Interval/2 {
+			due = append(due, block)
+		}
+	}
+
+	return due
 }
 
 // wanted are the blocks that a read asks for: the ones of the model, without the optional blocks that the
@@ -221,15 +266,28 @@ func (c *solarmanConn) Close() error {
 	return err
 }
 
-// read reads the registers of the blocks and decodes them. An optional block that the inverter answers with an
-// exception is skipped and passed to unsupported, which can be nil.
+// read reads the registers of the blocks and decodes them, all into one list. See readBlocks.
 func (c *solarmanConn) read(ctx context.Context, blocks []solarmanBlock, unsupported func(solarmanBlock)) ([]metrics.Metric, error) {
+
+	parts, err := c.readBlocks(ctx, blocks, unsupported)
+
+	if err != nil {
+		return nil, err
+	}
+
+	return slices.Concat(parts...), nil
+}
+
+// readBlocks reads the registers of the blocks and decodes them. The result has the metrics of every block, in the
+// order of the blocks. An optional block that the inverter answers with an exception is skipped, its metrics are
+// nil, and it is passed to unsupported, which can be nil.
+func (c *solarmanConn) readBlocks(ctx context.Context, blocks []solarmanBlock, unsupported func(solarmanBlock)) ([][]metrics.Metric, error) {
 
 	c.logger.Debug("Requesting the registers of the inverter")
 
-	var metrics []metrics.Metric
+	parts := make([][]metrics.Metric, len(blocks))
 
-	for _, block := range blocks {
+	for i, block := range blocks {
 
 		registers, err := c.readBlock(ctx, block)
 
@@ -251,12 +309,12 @@ func (c *solarmanConn) read(ctx context.Context, blocks []solarmanBlock, unsuppo
 			return nil, fmt.Errorf("read the registers %d to %d: %w", block.start, block.start+block.count-1, err)
 		}
 
-		metrics = append(metrics, block.layout.Decode(registers)...)
+		parts[i] = block.layout.Decode(registers)
 	}
 
 	c.logger.Debug("Received the registers of the inverter")
 
-	return metrics, nil
+	return parts, nil
 }
 
 // readBlock reads the registers of the block with as many requests as the most registers that a request may

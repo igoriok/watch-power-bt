@@ -105,6 +105,8 @@ type SolarmanConf struct {
 	Timeout time.Duration `yaml:"timeout"`
 
 	// Interval is how often a stream reads the inverter. A value that is not set (zero) uses the default of the device.
+	// The registers that change slowly are read less often, however short the interval is: the energy counters and
+	// the temperatures every 30 seconds, the data of the battery management system every minute.
 	Interval time.Duration `yaml:"interval"`
 }
 

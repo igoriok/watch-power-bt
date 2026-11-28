@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -51,9 +52,9 @@ type fakeLogger struct {
 	largest   atomic.Int32 // the most registers that a request asked for
 	timeReply atomic.Int32 // the answers to the frames of its own that it got
 
-	// repliesAtFifthRequest is the number of answers to its own frames that it had got when the fifth request
-	// came, which is the first one of the second read of a model with four blocks.
-	repliesAtFifthRequest atomic.Int32
+	// repliesAtSixthRequest is the number of answers to its own frames that it had got when the sixth request
+	// came, which is the first one of the second read: the first read has the five blocks of the model.
+	repliesAtSixthRequest atomic.Int32
 
 	// conns are the connections that it accepted, closeConns closes them.
 	mu    sync.Mutex
@@ -154,8 +155,8 @@ func (l *fakeLogger) serve(conn net.Conn) {
 				continue
 			}
 
-			if l.requests.Add(1) == 5 {
-				l.repliesAtFifthRequest.Store(l.timeReply.Load())
+			if l.requests.Add(1) == 6 {
+				l.repliesAtSixthRequest.Store(l.timeReply.Load())
 			}
 
 			if l.silent {
@@ -354,9 +355,9 @@ func TestSolarmanDeviceRead(t *testing.T) {
 		t.Errorf("grid_frequency: got %v", got)
 	}
 
-	// The four blocks were read, one request each.
-	if got := logger.requests.Load(); got != 4 {
-		t.Errorf("got %d requests, want 4", got)
+	// The five blocks were read, one request each.
+	if got := logger.requests.Load(); got != 5 {
+		t.Errorf("got %d requests, want 5", got)
 	}
 
 	// The metrics are described like the metrics of the other devices.
@@ -387,15 +388,15 @@ func TestSolarmanDeviceReadMisbehavingLogger(t *testing.T) {
 			t.Errorf("battery_percent: got %v", got)
 		}
 
-		// One frame of its own came with each of the four answers, the client answered all of them.
+		// One frame of its own came with each of the five answers, the client answered all of them.
 		deadline := time.Now().Add(2 * time.Second)
 
-		for logger.timeReply.Load() < 4 && time.Now().Before(deadline) {
+		for logger.timeReply.Load() < 5 && time.Now().Before(deadline) {
 			time.Sleep(time.Millisecond)
 		}
 
-		if got := logger.timeReply.Load(); got != 4 {
-			t.Errorf("the frames of the logger were answered %d times, want 4", got)
+		if got := logger.timeReply.Load(); got != 5 {
+			t.Errorf("the frames of the logger were answered %d times, want 5", got)
 		}
 	})
 
@@ -538,9 +539,10 @@ func TestSolarmanDeviceStreamMethod(t *testing.T) {
 			t.Errorf("got %d connections, want one for all the reads", got)
 		}
 
-		// Four blocks, three reads.
-		if got := logger.requests.Load(); got != 12 {
-			t.Errorf("got %d requests, want 12", got)
+		// Five blocks the first time. The energy block is read every 30 seconds and the data of the battery
+		// management system once a minute, so the two reads after it have the three others.
+		if got := logger.requests.Load(); got != 11 {
+			t.Errorf("got %d requests, want 11", got)
 		}
 	})
 
@@ -613,6 +615,114 @@ func TestSolarmanDeviceStreamMethod(t *testing.T) {
 	})
 }
 
+// A block with an interval of its own is read less often by the Stream method, and what it gave stays in every emit.
+func TestSolarmanDeviceStreamBlockIntervals(t *testing.T) {
+
+	logger := newFakeLogger(t)
+
+	cfg := logger.config()
+	cfg.Interval = 5 * time.Millisecond
+
+	device, err := NewSolarmanDevice(cfg, discardLog)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	var emitted [][]metrics.Metric
+
+	err = device.(*solarmanDevice).Stream(ctx, func(list []metrics.Metric) {
+
+		emitted = append(emitted, list)
+
+		if len(emitted) == 6 {
+			cancel()
+		}
+	})
+
+	if err != nil {
+		t.Fatalf("got error %v, a stopped stream has none", err)
+	}
+
+	// Five blocks the first time, then the three that have no interval of their own (the state, the PV strings and
+	// the live data), in the five reads after it.
+	if got := logger.requests.Load(); got != 5+5*3 {
+		t.Errorf("got %d requests, want %d", got, 5+5*3)
+	}
+
+	for i, list := range emitted {
+
+		values := metrics.Values(list)
+
+		// Metrics of the blocks that were read in every cycle, and of the ones that were read once.
+		for _, name := range []string{"grid_power", "pv1_voltage", "day_pv_energy", "bms_soc"} {
+
+			if _, ok := values[name]; !ok {
+				t.Errorf("emit %d has no %s", i, name)
+			}
+		}
+	}
+}
+
+func TestSolarmanDeviceDue(t *testing.T) {
+
+	s := &solarmanDevice{conf: conf.SolarmanConf{Interval: 10 * time.Second}}
+
+	fast := solarmanBlock{start: 1}
+	slow := solarmanBlock{start: 2, interval: time.Minute}
+	blocks := []solarmanBlock{fast, slow}
+
+	starts := func(due []solarmanBlock) []uint16 {
+
+		var got []uint16
+
+		for _, block := range due {
+			got = append(got, block.start)
+		}
+
+		return got
+	}
+
+	now := time.Now()
+
+	t.Run("every block is read the first time", func(t *testing.T) {
+
+		if got := starts(s.due(blocks, map[uint16]time.Time{}, now)); len(got) != 2 {
+			t.Errorf("got %v, want both blocks", got)
+		}
+	})
+
+	// Both were read at now, the slow one is read again a minute later, in the cycle that is closest to that.
+	next := map[uint16]time.Time{1: now, 2: now.Add(time.Minute)}
+
+	tests := []struct {
+		name  string
+		after time.Duration
+		want  []uint16
+	}{
+		{"the block without an interval is read in every cycle", 10 * time.Second, []uint16{1}},
+		{"a block that is far from its time waits", 50 * time.Second, []uint16{1}},
+		{"just over half an interval before its time it waits", 54 * time.Second, []uint16{1}},
+		{"within half an interval before its time it is read", 56 * time.Second, []uint16{1, 2}},
+		{"at its time it is read", time.Minute, []uint16{1, 2}},
+		{"after its time it is read", 70 * time.Second, []uint16{1, 2}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+
+			got := starts(s.due(blocks, next, now.Add(tt.after)))
+
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("got %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
 // While the Stream method waits for the next read, it answers the frames that the logger sends by itself and
 // notices that the logger closes the connection.
 func TestSolarmanDeviceStreamKeepAlive(t *testing.T) {
@@ -648,8 +758,8 @@ func TestSolarmanDeviceStreamKeepAlive(t *testing.T) {
 		}
 
 		// About twenty heartbeats came during the wait. They were answered then, not by the next read, which
-		// had not started when the fifth request came.
-		if got := logger.repliesAtFifthRequest.Load(); got < 5 {
+		// had not started when the sixth request came.
+		if got := logger.repliesAtSixthRequest.Load(); got < 5 {
 			t.Errorf("got %d answers to the heartbeats before the second read, want at least 5", got)
 		}
 	})
@@ -1214,14 +1324,14 @@ func TestSolarmanMaxRegisters(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// No request asks for more than 16 registers: the blocks of 43 and 44 take 3 requests each, the ones of 1
-	// and of 8 take 1 each.
+	// No request asks for more than 16 registers: the blocks of 39 and 44 take 3 requests each, the ones of 1,
+	// 4 and 8 take 1 each.
 	if got := logger.largest.Load(); got != 16 {
 		t.Errorf("the largest request asked for %d registers, want 16", got)
 	}
 
-	if got := logger.requests.Load(); got != 8 {
-		t.Errorf("got %d requests, want 8", got)
+	if got := logger.requests.Load(); got != 9 {
+		t.Errorf("got %d requests, want 9", got)
 	}
 
 	// What is read with several requests is put together again.
