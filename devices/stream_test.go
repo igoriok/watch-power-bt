@@ -28,7 +28,7 @@ func TestPoll(t *testing.T) {
 			return counted(reads), nil
 		}
 
-		var emitted []interface{}
+		var emitted []any
 
 		err := Poll(ctx, read, time.Millisecond, func(metrics []metrics.Metric) {
 

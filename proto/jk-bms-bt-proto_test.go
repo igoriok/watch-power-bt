@@ -36,11 +36,11 @@ func mustDecodeHex(t *testing.T, s string) []byte {
 }
 
 // decodeLayout returns the values of the record by name.
-func decodeLayout(layout io.Layout, frame []byte) map[string]interface{} {
+func decodeLayout(layout io.Layout, frame []byte) map[string]any {
 	return metrics.Values(layout.Decode(frame))
 }
 
-func assertFloat32(t *testing.T, data map[string]interface{}, key string, want float64) {
+func assertFloat32(t *testing.T, data map[string]any, key string, want float64) {
 	t.Helper()
 
 	got, ok := data[key].(float32)
@@ -305,9 +305,9 @@ func TestJkDecodeInfo(t *testing.T) {
 	tests := []struct {
 		name string
 		hex  string
-		want map[string]interface{}
+		want map[string]any
 	}{
-		{"JK-B2A24S", jkInfoRecord1Hex, map[string]interface{}{
+		{"JK-B2A24S", jkInfoRecord1Hex, map[string]any{
 			"device_model":       "JK-B2A24S",
 			"hardware_version":   "3.0",
 			"software_version":   "3.2.3",
@@ -318,7 +318,7 @@ func TestJkDecodeInfo(t *testing.T) {
 			"serial_number":      "",
 			"user_data":          "",
 		}},
-		{"JK-BD6A20S10P", jkInfoRecord2Hex, map[string]interface{}{
+		{"JK-BD6A20S10P", jkInfoRecord2Hex, map[string]any{
 			"device_model":       "JK-BD6A20S10P",
 			"hardware_version":   "4.0",
 			"software_version":   "4.1.7",
@@ -731,7 +731,7 @@ func TestJkBmsBtStatusDecode(t *testing.T) {
 				t.Error("a probe that is not connected must not be reported")
 			}
 
-			want := map[string]interface{}{
+			want := map[string]any{
 				"errors":              tt.wantErrors,
 				"errors_bitmask":      tt.errorsMask,
 				"balancing_action":    uint8(2),

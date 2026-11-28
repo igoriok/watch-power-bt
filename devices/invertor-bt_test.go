@@ -10,7 +10,7 @@ import (
 )
 
 // decode returns the values of the record by name.
-func decode(layout io.Layout, value []byte) map[string]interface{} {
+func decode(layout io.Layout, value []byte) map[string]any {
 	return metrics.Values(layout.Decode(value))
 }
 

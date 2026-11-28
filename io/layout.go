@@ -45,75 +45,75 @@ func (l Layout) Decode(frame []byte) []metrics.Metric {
 
 // SegmentReader reads the value of a segment from its bytes. raw is the segment, frame is the whole
 // record for readers that depend on other fields. ok is false when the segment has no value.
-type SegmentReader func(frame, raw []byte) (value interface{}, ok bool)
+type SegmentReader func(frame, raw []byte) (value any, ok bool)
 
 // value makes a SegmentReader of a function that always has a value and only needs the segment.
-func value(read func(raw []byte) interface{}) SegmentReader {
+func value(read func(raw []byte) any) SegmentReader {
 
-	return func(_, raw []byte) (interface{}, bool) {
+	return func(_, raw []byte) (any, bool) {
 		return read(raw), true
 	}
 }
 
 // The readers of the numbers, which are little-endian.
 var (
-	UInt8  = value(func(raw []byte) interface{} { return raw[0] })
-	UInt16 = value(func(raw []byte) interface{} { return binary.LittleEndian.Uint16(raw) })
-	UInt32 = value(func(raw []byte) interface{} { return binary.LittleEndian.Uint32(raw) })
+	UInt8  = value(func(raw []byte) any { return raw[0] })
+	UInt16 = value(func(raw []byte) any { return binary.LittleEndian.Uint16(raw) })
+	UInt32 = value(func(raw []byte) any { return binary.LittleEndian.Uint32(raw) })
 
 	// Bool is true when the byte is not zero.
-	Bool = value(func(raw []byte) interface{} { return raw[0] != 0 })
+	Bool = value(func(raw []byte) any { return raw[0] != 0 })
 
 	// String is ASCII text, the 0x00 padding is ignored.
-	String = value(func(raw []byte) interface{} {
+	String = value(func(raw []byte) any {
 		return strings.ReplaceAll(string(raw), "\x00", "")
 	})
 )
 
 // The readers of the numbers of Modbus registers, which are big-endian.
 var (
-	UInt16BE = value(func(raw []byte) interface{} { return binary.BigEndian.Uint16(raw) })
-	Int16BE  = value(func(raw []byte) interface{} { return int16(binary.BigEndian.Uint16(raw)) })
+	UInt16BE = value(func(raw []byte) any { return binary.BigEndian.Uint16(raw) })
+	Int16BE  = value(func(raw []byte) any { return int16(binary.BigEndian.Uint16(raw)) })
 )
 
 // UInt16BEDiv converts a big-endian uint16 to a float32 and divides it by divisor.
 func UInt16BEDiv(divisor float32) SegmentReader {
-	return value(func(raw []byte) interface{} {
+	return value(func(raw []byte) any {
 		return float32(binary.BigEndian.Uint16(raw)) / divisor
 	})
 }
 
 // Int16BEDiv converts a big-endian int16 to a float32 and divides it by divisor.
 func Int16BEDiv(divisor float32) SegmentReader {
-	return value(func(raw []byte) interface{} {
+	return value(func(raw []byte) any {
 		return float32(int16(binary.BigEndian.Uint16(raw))) / divisor
 	})
 }
 
 // Int16Div converts an int16 to a float32 and divides it by divisor.
 func Int16Div(divisor float32) SegmentReader {
-	return value(func(raw []byte) interface{} {
+	return value(func(raw []byte) any {
 		return float32(int16(binary.LittleEndian.Uint16(raw))) / divisor
 	})
 }
 
 // UInt16Div converts a uint16 to a float32 and divides it by divisor.
 func UInt16Div(divisor float32) SegmentReader {
-	return value(func(raw []byte) interface{} {
+	return value(func(raw []byte) any {
 		return float32(binary.LittleEndian.Uint16(raw)) / divisor
 	})
 }
 
 // UInt32Div converts a uint32 to a float32 and divides it by divisor.
 func UInt32Div(divisor float32) SegmentReader {
-	return value(func(raw []byte) interface{} {
+	return value(func(raw []byte) any {
 		return float32(binary.LittleEndian.Uint32(raw)) / divisor
 	})
 }
 
 // Int32Div converts an int32 to a float32 and divides it by divisor.
 func Int32Div(divisor float32) SegmentReader {
-	return value(func(raw []byte) interface{} {
+	return value(func(raw []byte) any {
 		return float32(int32(binary.LittleEndian.Uint32(raw))) / divisor
 	})
 }

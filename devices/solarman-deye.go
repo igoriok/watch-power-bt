@@ -63,7 +63,7 @@ func solarmanRegister(start, address uint16, reader io.SegmentReader, def metric
 // words are not always next to each other, so each has its address.
 func solarmanEnergy32(start, low, high uint16, divisor float32, def metrics.Def) io.Segment {
 
-	read := func(frame, _ []byte) (interface{}, bool) {
+	read := func(frame, _ []byte) (any, bool) {
 
 		lowWord := binary.BigEndian.Uint16(frame[int(low-start)*2:])
 		highWord := binary.BigEndian.Uint16(frame[int(high-start)*2:])
@@ -76,14 +76,14 @@ func solarmanEnergy32(start, low, high uint16, divisor float32, def metrics.Def)
 
 // solarmanTemperature is a temperature in °C that the inverter reports as tenths of a degree with an
 // offset of 1000, so that it can be negative.
-func solarmanTemperature(_, raw []byte) (interface{}, bool) {
+func solarmanTemperature(_, raw []byte) (any, bool) {
 	return float32(int(binary.BigEndian.Uint16(raw))-1000) / 10, true
 }
 
 // solarmanInt16Times is a signed 16 bit value that is multiplied by factor, as a whole number.
 func solarmanInt16Times(factor int32) io.SegmentReader {
 
-	return func(_, raw []byte) (interface{}, bool) {
+	return func(_, raw []byte) (any, bool) {
 		return int32(int16(binary.BigEndian.Uint16(raw))) * factor, true
 	}
 }

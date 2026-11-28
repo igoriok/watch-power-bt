@@ -13,7 +13,7 @@ func TestNew(t *testing.T) {
 		tests := []struct {
 			name string
 			cfg  conf.DeviceConf
-			want interface{}
+			want any
 		}{
 			{"inverter", conf.InverterBtConf{Mac: "00:00:00:00:00:00"}, &invertorBtDevice{}},
 			{"jk bms", conf.JkBmsBtConf{Mac: "00:00:00:00:00:00", Protocol: "jk02_24s"}, &jkBmsBtDevice{}},

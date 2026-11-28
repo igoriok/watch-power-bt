@@ -71,7 +71,7 @@ func (output *mqttOutput) disconnect() {
 	output.client.Disconnect(100)
 }
 
-func (output *mqttOutput) publish(data interface{}) error {
+func (output *mqttOutput) publish(data any) error {
 
 	output.logger.Debug("Publishing", "topic", output.topic)
 

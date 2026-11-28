@@ -116,7 +116,7 @@ type Metric struct {
 
 	// Value is a float32 or an unsigned or signed integer for a Counter and a Gauge,
 	// a bool for a Bool and a string for a String.
-	Value interface{}
+	Value any
 }
 
 // String returns the value written as text with the format of the metric, like "53.692 V".
@@ -133,9 +133,9 @@ func (m Metric) String() string {
 }
 
 // Values returns the values of the metrics by key, which is the name for a metric without labels.
-func Values(metrics []Metric) map[string]interface{} {
+func Values(metrics []Metric) map[string]any {
 
-	values := make(map[string]interface{}, len(metrics))
+	values := make(map[string]any, len(metrics))
 
 	for _, m := range metrics {
 		values[m.Key()] = m.Value

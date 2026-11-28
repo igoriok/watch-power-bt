@@ -78,12 +78,9 @@ func runProm(cmd *cobra.Command, args []string) error {
 
 	for _, d := range devs {
 
-		streams.Add(1)
-
-		go func() {
-			defer streams.Done()
+		streams.Go(func() {
 			values.Run(ctx, d.name, d.device.Stream)
-		}()
+		})
 	}
 
 	server := &http.Server{
@@ -98,7 +95,7 @@ func runProm(cmd *cobra.Command, args []string) error {
 		served <- server.ListenAndServe()
 	}()
 
-	logger.Info("Serving the metrics","devices", len(devs), "address", promListen)
+	logger.Info("Serving the metrics", "devices", len(devs), "address", promListen)
 
 	var result error
 

@@ -137,7 +137,7 @@ func modbusCRC16(data []byte) uint16 {
 
 		crc ^= uint16(b)
 
-		for i := 0; i < 8; i++ {
+		for range 8 {
 
 			if crc&1 != 0 {
 				crc = crc>>1 ^ 0xa001

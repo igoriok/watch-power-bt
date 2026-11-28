@@ -77,7 +77,7 @@ var invertorBtLayouts = map[string]io.Layout{
 }
 
 // invertorBtStatus is the 3 status bits of a byte, as text.
-func invertorBtStatus(_, raw []byte) (interface{}, bool) {
+func invertorBtStatus(_, raw []byte) (any, bool) {
 
 	bits := getBitArray(raw[0])
 
@@ -85,7 +85,7 @@ func invertorBtStatus(_, raw []byte) (interface{}, bool) {
 }
 
 // invertorBtAcInputPower is the AC input power, which the inverter only reports if byte 13 is 1.
-func invertorBtAcInputPower(frame, raw []byte) (interface{}, bool) {
+func invertorBtAcInputPower(frame, raw []byte) (any, bool) {
 
 	if frame[13] != 1 {
 		return nil, false
@@ -147,7 +147,7 @@ func (bt *invertorBtDevice) Stream(ctx context.Context, emit func([]metrics.Metr
 // and the discovery, a D-Bus call that has started ends on its own.
 func (bt *invertorBtDevice) Read(ctx context.Context) ([]metrics.Metric, error) {
 
-	chars, err := getCharacteristics(ctx, bt.logger, bt.addr,[]string{CHAR_0X2A01, CHAR_0X2A02, CHAR_0X2A03, CHAR_0X2A04, CHAR_0X2A05, CHAR_0X2A06, CHAR_0X2A07, CHAR_0X2A08, CHAR_0X2A09, CHAR_0X2A0B})
+	chars, err := getCharacteristics(ctx, bt.logger, bt.addr, []string{CHAR_0X2A01, CHAR_0X2A02, CHAR_0X2A03, CHAR_0X2A04, CHAR_0X2A05, CHAR_0X2A06, CHAR_0X2A07, CHAR_0X2A08, CHAR_0X2A09, CHAR_0X2A0B})
 
 	if err != nil {
 		return nil, err
@@ -208,10 +208,10 @@ func getCharacteristics(ctx context.Context, logger *slog.Logger, addr string, u
 
 		if slices.Contains(uuids, uuid) {
 
-			value, err := char.ReadValue(make(map[string]interface{}))
+			value, err := char.ReadValue(make(map[string]any))
 
 			if err != nil {
-				logger.Warn("Reading failed","uuid", uuid, "error", err)
+				logger.Warn("Reading failed", "uuid", uuid, "error", err)
 				continue
 			}
 

@@ -166,7 +166,7 @@ func PrometheusName(parts ...string) string {
 }
 
 // prometheusValue returns the sample value of a number or boolean, ok is false for any other value.
-func prometheusValue(value interface{}) (string, bool) {
+func prometheusValue(value any) (string, bool) {
 
 	switch v := value.(type) {
 	case float32:

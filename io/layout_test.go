@@ -12,7 +12,7 @@ func TestLayoutDecode(t *testing.T) {
 	count := metrics.NewCounter("count", "Number of cycles", "%d")
 	unused := metrics.NewGauge("unused", "Never has a value", "%d")
 
-	noValue := func(_, _ []byte) (interface{}, bool) { return nil, false }
+	noValue := func(_, _ []byte) (any, bool) { return nil, false }
 
 	layout := Layout{
 		NewSegment(0, 2, UInt16Div(10), voltage),
@@ -42,7 +42,7 @@ func TestReaders(t *testing.T) {
 		name   string
 		reader SegmentReader
 		raw    []byte
-		want   interface{}
+		want   any
 	}{
 		{"UInt8", UInt8, []byte{7}, uint8(7)},
 		{"UInt16", UInt16, []byte{0x34, 0x12}, uint16(0x1234)},

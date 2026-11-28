@@ -314,7 +314,7 @@ func jkBmsBtCellSegments(cells, voltageOffset, resistanceOffset int) io.Layout {
 
 	segments := make(io.Layout, 0, cells*2)
 
-	for i := 0; i < cells; i++ {
+	for i := range cells {
 
 		voltage := voltageOffset + i*2
 
@@ -330,7 +330,7 @@ func jkBmsBtCellSegments(cells, voltageOffset, resistanceOffset int) io.Layout {
 }
 
 // jkBmsBtCellVoltage is a voltage in V. A cell that is not used reports zero, which has no value.
-func jkBmsBtCellVoltage(frame, raw []byte) (interface{}, bool) {
+func jkBmsBtCellVoltage(frame, raw []byte) (any, bool) {
 
 	if binary.LittleEndian.Uint16(raw) == 0 {
 		return nil, false
@@ -343,7 +343,7 @@ func jkBmsBtCellVoltage(frame, raw []byte) (interface{}, bool) {
 // voltageOffset. It has no value when that cell is not used.
 func jkBmsBtCellResistance(voltageOffset int) io.SegmentReader {
 
-	return func(frame, raw []byte) (interface{}, bool) {
+	return func(frame, raw []byte) (any, bool) {
 
 		if _, ok := jkBmsBtCellVoltage(frame, frame[voltageOffset:voltageOffset+2]); !ok {
 			return nil, false
@@ -383,13 +383,13 @@ func jkBmsBtErrorsMask(raw []byte) uint32 {
 }
 
 // jkBmsBtErrorsBitmask is the errors bitmask.
-func jkBmsBtErrorsBitmask(_, raw []byte) (interface{}, bool) {
+func jkBmsBtErrorsBitmask(_, raw []byte) (any, bool) {
 	return jkBmsBtErrorsMask(raw), true
 }
 
 // jkBmsBtErrors is the text of the errors that are set in the errors bitmask, separated by commas.
 // It is empty when there is no error.
-func jkBmsBtErrors(_, raw []byte) (interface{}, bool) {
+func jkBmsBtErrors(_, raw []byte) (any, bool) {
 
 	mask := jkBmsBtErrorsMask(raw)
 
@@ -406,7 +406,7 @@ func jkBmsBtErrors(_, raw []byte) (interface{}, bool) {
 }
 
 // jkBmsBtTemp is a temperature in °C. A probe that is not connected has no value.
-func jkBmsBtTemp(frame, raw []byte) (interface{}, bool) {
+func jkBmsBtTemp(frame, raw []byte) (any, bool) {
 
 	if int16(binary.LittleEndian.Uint16(raw)) == jkTemperatureNotConnected {
 		return nil, false
@@ -420,7 +420,7 @@ func jkBmsBtTemp(frame, raw []byte) (interface{}, bool) {
 // negative while discharging. voltageOffset and currentOffset are the offsets of the voltage and the current.
 func jkBmsBtPower(voltageOffset, currentOffset int) io.SegmentReader {
 
-	return func(frame, _ []byte) (interface{}, bool) {
+	return func(frame, _ []byte) (any, bool) {
 
 		voltage := float64(binary.LittleEndian.Uint32(frame[voltageOffset:])) / 1000
 		current := float64(int32(binary.LittleEndian.Uint32(frame[currentOffset:]))) / 1000

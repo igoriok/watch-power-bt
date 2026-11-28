@@ -196,7 +196,7 @@ func (l *fakeLogger) answer(request []byte) []byte {
 
 		response = []byte{modbus[0], modbus[1], byte(count * 2)}
 
-		for i := uint16(0); i < count; i++ {
+		for i := range count {
 			response = binary.BigEndian.AppendUint16(response, l.registers[start+i])
 		}
 
@@ -249,7 +249,7 @@ func fakeCRC(frame []byte) []byte {
 
 		crc ^= uint16(b)
 
-		for i := 0; i < 8; i++ {
+		for range 8 {
 
 			if crc&1 != 0 {
 				crc = crc>>1 ^ 0xa001
@@ -971,7 +971,7 @@ func TestNewSolarmanDeviceFromConf(t *testing.T) {
 func TestSolarmanModels(t *testing.T) {
 
 	// read reads the inverter of the model that the logger imitates.
-	read := func(t *testing.T, logger *fakeLogger, model string) map[string]interface{} {
+	read := func(t *testing.T, logger *fakeLogger, model string) map[string]any {
 		t.Helper()
 
 		cfg := logger.config()
