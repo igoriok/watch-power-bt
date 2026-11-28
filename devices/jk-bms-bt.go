@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"slices"
 	"time"
 
@@ -35,12 +35,9 @@ const (
 	jkNotificationBuffer = 64
 )
 
-// jkBmsBtLog is the logger of the JK BMS, every message starts with the name of the device type.
-var jkBmsBtLog = log.New(log.Writer(), "jk-bms-bt: ", log.LstdFlags|log.Lmsgprefix)
-
 // jkBmsBtDevice is a JK BMS that is read over Bluetooth LE. The BMS keeps sending its cell data once it is
 // asked for it, so the first read connects and subscribes in the background and every read returns the
-// latest record, until the device is closed. It creates the jkBmsBtConn with jkBmsBtConnect, which finds
+// latest record, until the device is closed. It creates the jkBmsBtConn with connect, which finds
 // the BMS and connects to it, and the connection does everything else.
 type jkBmsBtDevice struct {
 	// conf is the configuration with the defaults applied, see jkBmsBtResolveConf.
@@ -48,10 +45,14 @@ type jkBmsBtDevice struct {
 	layout io.Layout
 
 	latest *latest
+
+	// bt finds and connects to the BMS, it logs to logger.
+	bt     *btClient
+	logger *slog.Logger
 }
 
-// NewJkBmsBtDevice creates the JK BMS device.
-func NewJkBmsBtDevice(cfg conf.JkBmsBtConf) (Device, error) {
+// NewJkBmsBtDevice creates the JK BMS device. Its messages go to logger, with the attribute component.
+func NewJkBmsBtDevice(cfg conf.JkBmsBtConf, logger *slog.Logger) (Device, error) {
 
 	layout, err := proto.JkBmsBtLayoutFor(proto.JkBmsBtProto(cfg.Protocol))
 
@@ -65,9 +66,13 @@ func NewJkBmsBtDevice(cfg conf.JkBmsBtConf) (Device, error) {
 		return nil, err
 	}
 
+	logger = logger.With("component", "jk-bms-bt")
+
 	j := &jkBmsBtDevice{
 		conf:   cfg,
 		layout: layout,
+		bt:     newBtClient(logger),
+		logger: logger,
 	}
 
 	j.latest = newLatest(j.subscribe)
@@ -96,7 +101,7 @@ func (j *jkBmsBtDevice) Interval() time.Duration {
 // sending, until ctx is done or the connection fails.
 func (j *jkBmsBtDevice) subscribe(ctx context.Context, emit func([]metrics.Metric)) error {
 
-	conn, err := jkBmsBtConnect(ctx, j.conf, j.layout)
+	conn, err := j.connect(ctx)
 
 	if err != nil {
 		return err
@@ -107,6 +112,19 @@ func (j *jkBmsBtDevice) subscribe(ctx context.Context, emit func([]metrics.Metri
 	return conn.stream(ctx, emit)
 }
 
+// connect finds the BMS, connects to it and returns the connection, which must be closed when it is
+// no longer needed. Like mpp-solar it does not pair, it only connects, retrying a few times.
+func (j *jkBmsBtDevice) connect(ctx context.Context) (*jkBmsBtConn, error) {
+
+	dev, err := j.bt.connect(ctx, j.conf.Mac, j.conf.DiscoveryTimeout, j.conf.ConnectAttempts)
+
+	if err != nil {
+		return nil, err
+	}
+
+	return newJkBmsBtConn(ctx, j.bt, dev, j.conf, j.layout)
+}
+
 // jkBmsBtConn is an open Bluetooth connection to a JK BMS. It sends the requests and passes the
 // notifications to a proto.JkBmsBtBinaryHandler, which handles the binary format.
 // It must be closed after use, which stops the notifications and disconnects.
@@ -114,6 +132,9 @@ type jkBmsBtConn struct {
 	// conf is the configuration with the defaults applied, see jkBmsBtResolveConf.
 	conf    conf.JkBmsBtConf
 	handler *proto.JkBmsBtBinaryHandler
+
+	// bt finds the characteristics of the BMS, its logger is the one of the connection.
+	bt *btClient
 
 	// dev is the connected device. chars are the characteristics of the BMS. The older BLE module has one,
 	// the newer one has two with the same UUID: one that the commands are written to and one that
@@ -139,11 +160,12 @@ type jkBmsBtConn struct {
 
 // newJkBmsBtConn starts the notifications of the BMS that dev is connected to. It takes over dev,
 // closing the connection disconnects it, and it is also disconnected when this fails.
-func newJkBmsBtConn(ctx context.Context, dev bluetooth.Device, cfg conf.JkBmsBtConf, layout io.Layout) (*jkBmsBtConn, error) {
+func newJkBmsBtConn(ctx context.Context, bt *btClient, dev bluetooth.Device, cfg conf.JkBmsBtConf, layout io.Layout) (*jkBmsBtConn, error) {
 
 	conn := &jkBmsBtConn{
 		conf:      cfg,
 		handler:   proto.NewJkBmsBtBinaryHandler(layout),
+		bt:        bt,
 		dev:       dev,
 		connected: true,
 	}
@@ -174,7 +196,7 @@ func (conn *jkBmsBtConn) Close() error {
 	if conn.notifying {
 		conn.notifying = false
 
-		btLog.Print("Stopping notifications...")
+		conn.bt.logger.Debug("Stopping notifications")
 
 		report("stop notifications", conn.notify.EnableNotifications(nil))
 	}
@@ -187,7 +209,7 @@ func (conn *jkBmsBtConn) Close() error {
 	if conn.connected {
 		conn.connected = false
 
-		btLog.Print("Disconnecting...")
+		conn.bt.logger.Debug("Disconnecting")
 
 		report("disconnect", conn.dev.Disconnect())
 	}
@@ -195,7 +217,7 @@ func (conn *jkBmsBtConn) Close() error {
 	err := errors.Join(errs...)
 
 	if err != nil {
-		btLog.Printf("Closing the connection failed: %v", err)
+		conn.bt.logger.Warn("Closing the connection failed", "error", err)
 	}
 
 	return err
@@ -206,7 +228,7 @@ func (conn *jkBmsBtConn) Close() error {
 // step fails.
 func (conn *jkBmsBtConn) startNotifications(ctx context.Context) error {
 
-	chars, err := btFindCharacteristics(ctx, conn.dev, jkCharacteristicUUID, conn.conf.ServicesTimeout)
+	chars, err := conn.bt.findCharacteristics(ctx, conn.dev, jkCharacteristicUUID, conn.conf.ServicesTimeout)
 
 	if err != nil {
 		return err
@@ -225,7 +247,7 @@ func (conn *jkBmsBtConn) startNotifications(ctx context.Context) error {
 	var errs []error
 
 	// Enabling the notifications is a write to the device too.
-	btLog.Print("Starting notifications...")
+	conn.bt.logger.Debug("Starting notifications")
 
 	for _, char := range chars {
 
@@ -248,7 +270,7 @@ func (conn *jkBmsBtConn) startNotifications(ctx context.Context) error {
 // cell data requests after it has been asked for its device info.
 func (conn *jkBmsBtConn) readDeviceInfo(ctx context.Context) ([]metrics.Metric, error) {
 
-	jkBmsBtLog.Print("Requesting device info...")
+	conn.bt.logger.Debug("Requesting device info")
 
 	err := conn.send(conn.handler.InfoCommand())
 
@@ -262,7 +284,7 @@ func (conn *jkBmsBtConn) readDeviceInfo(ctx context.Context) ([]metrics.Metric, 
 		return nil, err
 	}
 
-	jkBmsBtLog.Print("Received device info")
+	conn.bt.logger.Debug("Received device info")
 
 	return info, nil
 }
@@ -273,7 +295,7 @@ func (conn *jkBmsBtConn) requestCellData() error {
 	// The BMS sends cell data on its own, drop what arrived before the request.
 	conn.discardPending()
 
-	jkBmsBtLog.Print("Requesting cell data...")
+	conn.bt.logger.Debug("Requesting cell data")
 
 	return conn.send(conn.handler.CellDataCommand())
 }
@@ -341,6 +363,8 @@ func (conn *jkBmsBtConn) send(command []byte) error {
 			return fmt.Errorf("write command % x: %w", command, err)
 		}
 
+		conn.bt.logger.Debug("Sent a command", "bytes", len(command))
+
 		return nil
 	}
 
@@ -352,6 +376,8 @@ func (conn *jkBmsBtConn) send(command []byte) error {
 
 		if err == nil {
 			conn.writer = &char
+
+			conn.bt.logger.Debug("Sent a command", "bytes", len(command))
 
 			return nil
 		}
@@ -394,7 +420,9 @@ func (conn *jkBmsBtConn) handle(value []byte) {
 	conn.notifications++
 	conn.received += len(value)
 
-	// The records are not logged, a stream receives one every second or so.
+	// Only the size is logged, never the data.
+	conn.bt.logger.Debug("Received a notification", "bytes", len(value))
+
 	conn.handler.Push(value)
 }
 
@@ -434,17 +462,4 @@ func jkBmsBtResolveConf(cfg conf.JkBmsBtConf) (conf.JkBmsBtConf, error) {
 	}
 
 	return cfg, nil
-}
-
-// jkBmsBtConnect finds the BMS, connects to it and returns the connection, which must be closed when it is
-// no longer needed. Like mpp-solar it does not pair, it only connects, retrying a few times.
-func jkBmsBtConnect(ctx context.Context, cfg conf.JkBmsBtConf, layout io.Layout) (*jkBmsBtConn, error) {
-
-	dev, err := btConnect(ctx, cfg.Mac, cfg.DiscoveryTimeout, cfg.ConnectAttempts)
-
-	if err != nil {
-		return nil, err
-	}
-
-	return newJkBmsBtConn(ctx, dev, cfg, layout)
 }

@@ -11,13 +11,31 @@ import (
 	"watch-power-bt/proto"
 )
 
+func TestJkBmsBtDeviceLogs(t *testing.T) {
+
+	logger, buf := newTestLog()
+
+	device, err := NewJkBmsBtDevice(conf.JkBmsBtConf{Mac: "00:00:00:00:00:00", Protocol: "jk02_24s"}, logger.With("device", "bms"))
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	device.(*jkBmsBtDevice).logger.Debug("one")
+
+	// The device adds its component to what the caller put on the logger.
+	if got, want := buf.String(), "level=DEBUG msg=one device=bms component=jk-bms-bt\n"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
 func TestNewJkBmsBtDevice(t *testing.T) {
 
 	for _, protocol := range []proto.JkBmsBtProto{proto.JkBmsBtProtoJK02_24S, proto.JkBmsBtProtoJK02_32S} {
 
 		cfg := conf.JkBmsBtConf{Mac: "00:00:00:00:00:00", Protocol: string(protocol)}
 
-		if _, err := NewJkBmsBtDevice(cfg); err != nil {
+		if _, err := NewJkBmsBtDevice(cfg, discardLog); err != nil {
 			t.Errorf("%s: %v", protocol, err)
 		}
 	}
@@ -196,6 +214,7 @@ func TestJkBmsBtConnStreamCellData(t *testing.T) {
 		conn := &jkBmsBtConn{
 			conf:    conf.JkBmsBtConf{CellDataTimeout: 20 * time.Millisecond},
 			handler: proto.NewJkBmsBtBinaryHandler(layout),
+			bt:      newBtClient(discardLog),
 			values:  make(chan []byte, len(records)),
 		}
 
@@ -282,6 +301,7 @@ func TestJkBmsBtConnReceive(t *testing.T) {
 
 		conn := &jkBmsBtConn{
 			handler: proto.NewJkBmsBtBinaryHandler(nil),
+			bt:      newBtClient(discardLog),
 			values:  make(chan []byte, len(values)+1),
 		}
 
@@ -309,6 +329,34 @@ func TestJkBmsBtConnReceive(t *testing.T) {
 
 		if conn.notifications != 2 || conn.received != len(record) {
 			t.Errorf("got %d notifications and %d bytes", conn.notifications, conn.received)
+		}
+	})
+
+	t.Run("logs the size of a notification, not its data", func(t *testing.T) {
+
+		logger, buf := newTestLog()
+
+		record := jkBmsBtInfoRecord()
+		conn := newConn(record[:20], record[20:])
+		conn.bt = newBtClient(logger)
+
+		if _, err := conn.receive(context.Background(), "device info", time.Second, conn.handler.GetInfo); err != nil {
+			t.Fatal(err)
+		}
+
+		got := buf.String()
+
+		if want := "level=DEBUG msg=\"Received a notification\" bytes=20\n"; !strings.Contains(got, want) {
+			t.Errorf("got %q, want it to contain %q", got, want)
+		}
+
+		if n := strings.Count(got, "Received a notification"); n != 2 {
+			t.Errorf("got %d messages, want one for each of the 2 notifications:\n%s", n, got)
+		}
+
+		// The records start with 55 aa eb 90, which is what the log must not have.
+		if strings.Contains(got, "55aa") || strings.Contains(got, "55 aa") {
+			t.Errorf("the log has the data of a notification:\n%s", got)
 		}
 	})
 
@@ -371,7 +419,7 @@ func TestNewJkBmsBtDeviceInvalidConf(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if _, err := NewJkBmsBtDevice(tt.cfg); err == nil {
+			if _, err := NewJkBmsBtDevice(tt.cfg, discardLog); err == nil {
 				t.Error("expected an error")
 			}
 		})

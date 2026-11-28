@@ -1,11 +1,9 @@
 package devices
 
 import (
-	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
-	"log"
 	"net"
 	"strconv"
 	"strings"
@@ -254,7 +252,7 @@ func TestSolarmanDeviceRead(t *testing.T) {
 		192: 5000, // 50.00 Hz
 	}
 
-	device, err := NewSolarmanDevice(logger.config())
+	device, err := NewSolarmanDevice(logger.config(), discardLog)
 
 	if err != nil {
 		t.Fatal(err)
@@ -325,7 +323,7 @@ func TestSolarmanDeviceReadMisbehavingLogger(t *testing.T) {
 		logger.heartbeat = true
 		logger.registers[184] = 55
 
-		device, _ := NewSolarmanDevice(logger.config())
+		device, _ := NewSolarmanDevice(logger.config(), discardLog)
 
 		read, err := device.Read(context.Background())
 
@@ -355,7 +353,7 @@ func TestSolarmanDeviceReadMisbehavingLogger(t *testing.T) {
 		logger.staleAnswer = true
 		logger.registers[184] = 77
 
-		device, _ := NewSolarmanDevice(logger.config())
+		device, _ := NewSolarmanDevice(logger.config(), discardLog)
 
 		read, err := device.Read(context.Background())
 
@@ -373,7 +371,7 @@ func TestSolarmanDeviceReadMisbehavingLogger(t *testing.T) {
 		logger := newFakeLogger(t)
 		logger.exception = 2
 
-		device, _ := NewSolarmanDevice(logger.config())
+		device, _ := NewSolarmanDevice(logger.config(), discardLog)
 
 		_, err := device.Read(context.Background())
 
@@ -392,7 +390,7 @@ func TestSolarmanDeviceReadMisbehavingLogger(t *testing.T) {
 		cfg := logger.config()
 		cfg.Timeout = 50 * time.Millisecond
 
-		device, _ := NewSolarmanDevice(cfg)
+		device, _ := NewSolarmanDevice(cfg, discardLog)
 
 		started := time.Now()
 
@@ -416,7 +414,7 @@ func TestSolarmanDeviceReadMisbehavingLogger(t *testing.T) {
 
 		logger.listener.Close()
 
-		device, _ := NewSolarmanDevice(cfg)
+		device, _ := NewSolarmanDevice(cfg, discardLog)
 
 		if _, err := device.Read(context.Background()); err == nil || !strings.Contains(err.Error(), "connect to") {
 			t.Errorf("got error %v, want one about the connection", err)
@@ -430,7 +428,7 @@ func TestSolarmanDeviceStream(t *testing.T) {
 	stream := func(t *testing.T, cfg conf.SolarmanConf, emits int) [][]metrics.Metric {
 		t.Helper()
 
-		device, err := NewSolarmanDevice(cfg)
+		device, err := NewSolarmanDevice(cfg, discardLog)
 
 		if err != nil {
 			t.Fatal(err)
@@ -506,7 +504,7 @@ func TestSolarmanDeviceStream(t *testing.T) {
 		cfg := logger.config()
 		cfg.KeepOpen = true
 
-		device, _ := NewSolarmanDevice(cfg)
+		device, _ := NewSolarmanDevice(cfg, discardLog)
 		s := device.(*solarmanDevice)
 
 		if _, err := device.Read(context.Background()); err != nil {
@@ -545,7 +543,7 @@ func TestSolarmanDeviceStream(t *testing.T) {
 		cfg := logger.config()
 		cfg.KeepOpen = true
 
-		device, _ := NewSolarmanDevice(cfg)
+		device, _ := NewSolarmanDevice(cfg, discardLog)
 
 		err := Stream(context.Background(), device, func([]metrics.Metric) {
 			t.Error("nothing was read")
@@ -568,7 +566,7 @@ func TestSolarmanDeviceStream(t *testing.T) {
 			cfg := logger.config()
 			cfg.KeepOpen = keepOpen
 
-			device, _ := NewSolarmanDevice(cfg)
+			device, _ := NewSolarmanDevice(cfg, discardLog)
 
 			ctx, cancel := context.WithCancel(context.Background())
 
@@ -696,7 +694,7 @@ func TestSolarmanResolveConf(t *testing.T) {
 
 			tt.mutate(&cfg)
 
-			_, err := NewSolarmanDevice(cfg)
+			_, err := NewSolarmanDevice(cfg, discardLog)
 
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("got error %v, want one with %q", err, tt.want)
@@ -747,7 +745,7 @@ func TestSolarmanModelsFitTheirBlocks(t *testing.T) {
 func TestNewSolarmanDeviceFromConf(t *testing.T) {
 
 	// The factory knows the type of the configuration.
-	device, err := New(conf.SolarmanConf{Address: "logger", Serial: 1, Model: solarmanModelDeyeSG03LP1})
+	device, err := New(conf.SolarmanConf{Address: "logger", Serial: 1, Model: solarmanModelDeyeSG03LP1}, discardLog)
 
 	if err != nil {
 		t.Fatal(err)
@@ -767,7 +765,7 @@ func TestSolarmanModels(t *testing.T) {
 		cfg := logger.config()
 		cfg.Model = model
 
-		device, err := NewSolarmanDevice(cfg)
+		device, err := NewSolarmanDevice(cfg, discardLog)
 
 		if err != nil {
 			t.Fatal(err)
@@ -948,7 +946,7 @@ func TestSolarmanOptionalBlock(t *testing.T) {
 		logger.rejectFrom = 312
 		logger.registers[184] = 55
 
-		device, _ := NewSolarmanDevice(logger.config())
+		device, _ := NewSolarmanDevice(logger.config(), discardLog)
 
 		read, err := device.Read(context.Background())
 
@@ -974,7 +972,7 @@ func TestSolarmanOptionalBlock(t *testing.T) {
 		logger := newFakeLogger(t)
 		logger.registers = map[uint16]uint16{312: 5800, 316: 80, 318: 0xfff6, 319: 253}
 
-		device, _ := NewSolarmanDevice(logger.config())
+		device, _ := NewSolarmanDevice(logger.config(), discardLog)
 
 		read, err := device.Read(context.Background())
 
@@ -1006,7 +1004,7 @@ func TestSolarmanOptionalBlock(t *testing.T) {
 		logger := newFakeLogger(t)
 		logger.rejectFrom = 312
 
-		device, _ := NewSolarmanDevice(logger.config())
+		device, _ := NewSolarmanDevice(logger.config(), discardLog)
 
 		if _, err := device.Read(context.Background()); err != nil {
 			t.Fatal(err)
@@ -1029,7 +1027,7 @@ func TestSolarmanOptionalBlock(t *testing.T) {
 		logger := newFakeLogger(t)
 		logger.rejectFrom = 150
 
-		device, _ := NewSolarmanDevice(logger.config())
+		device, _ := NewSolarmanDevice(logger.config(), discardLog)
 
 		_, err := device.Read(context.Background())
 
@@ -1043,18 +1041,12 @@ func TestSolarmanOptionalBlock(t *testing.T) {
 
 func TestSolarmanLogsTheRead(t *testing.T) {
 
-	// log to a buffer and put the logger back afterwards
-	var buf bytes.Buffer
-
-	original := solarmanLog
-	solarmanLog = log.New(&buf, "solarman: ", 0)
-
-	t.Cleanup(func() { solarmanLog = original })
+	log, buf := newTestLog()
 
 	logger := newFakeLogger(t)
 	logger.registers = map[uint16]uint16{184: 5555}
 
-	device, err := NewSolarmanDevice(logger.config())
+	device, err := NewSolarmanDevice(logger.config(), log)
 
 	if err != nil {
 		t.Fatal(err)
@@ -1067,13 +1059,22 @@ func TestSolarmanLogsTheRead(t *testing.T) {
 	got := buf.String()
 
 	// One message for the whole read, not one for every request.
-	if n := strings.Count(got, "solarman: Requesting the registers of the inverter...\n"); n != 1 {
+	if n := strings.Count(got, "level=DEBUG msg=\"Requesting the registers of the inverter\" component=solarman\n"); n != 1 {
 		t.Errorf("the log has the message of the read %d times, want once:\n%s", n, got)
 	}
 
 	// And one that confirms that the registers arrived.
-	if n := strings.Count(got, "solarman: Received the registers of the inverter\n"); n != 1 {
+	if n := strings.Count(got, "level=DEBUG msg=\"Received the registers of the inverter\" component=solarman\n"); n != 1 {
 		t.Errorf("the log has the confirmation %d times, want once:\n%s", n, got)
+	}
+
+	// Every request that was sent is logged with its size, and the data that came back with its size.
+	if n, want := strings.Count(got, "msg=\"Sent to the data logger\" component=solarman bytes="), int(logger.requests.Load()); n != want {
+		t.Errorf("the log has %d sent messages, want %d, one for each request:\n%s", n, want, got)
+	}
+
+	if !strings.Contains(got, "msg=\"Received from the data logger\" component=solarman bytes=") {
+		t.Errorf("the log has no message about the data that was received:\n%s", got)
 	}
 
 	// Only what is asked for is logged, never what the inverter answered.
@@ -1099,7 +1100,7 @@ func TestSolarmanMaxRegisters(t *testing.T) {
 	cfg := logger.config()
 	cfg.MaxRegisters = 16
 
-	device, err := NewSolarmanDevice(cfg)
+	device, err := NewSolarmanDevice(cfg, discardLog)
 
 	if err != nil {
 		t.Fatal(err)
@@ -1145,11 +1146,16 @@ func TestSolarmanMaxRegisters(t *testing.T) {
 	}
 }
 
-func TestLockSolarmanEndpoint(t *testing.T) {
+// deviceAt is the device of the data logger at the host, port 8899. Locking its endpoint needs nothing else.
+func deviceAt(host string) *solarmanDevice {
+	return &solarmanDevice{conf: conf.SolarmanConf{Address: host, Port: 8899}}
+}
+
+func TestSolarmanLockEndpoint(t *testing.T) {
 
 	t.Run("a second device waits for the first and goes on after it", func(t *testing.T) {
 
-		first, err := lockSolarmanEndpoint(context.Background(), "192.0.2.1:8899")
+		first, err := deviceAt("192.0.2.1").lockEndpoint(context.Background())
 
 		if err != nil {
 			t.Fatal(err)
@@ -1158,7 +1164,7 @@ func TestLockSolarmanEndpoint(t *testing.T) {
 		acquired := make(chan struct{})
 
 		go func() {
-			second, err := lockSolarmanEndpoint(context.Background(), "192.0.2.1:8899")
+			second, err := deviceAt("192.0.2.1").lockEndpoint(context.Background())
 
 			if err == nil {
 				close(acquired)
@@ -1183,7 +1189,7 @@ func TestLockSolarmanEndpoint(t *testing.T) {
 
 	t.Run("a device that waits stops with its context", func(t *testing.T) {
 
-		unlock, err := lockSolarmanEndpoint(context.Background(), "192.0.2.2:8899")
+		unlock, err := deviceAt("192.0.2.2").lockEndpoint(context.Background())
 
 		if err != nil {
 			t.Fatal(err)
@@ -1194,14 +1200,14 @@ func TestLockSolarmanEndpoint(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 
-		if _, err := lockSolarmanEndpoint(ctx, "192.0.2.2:8899"); !errors.Is(err, context.Canceled) {
+		if _, err := deviceAt("192.0.2.2").lockEndpoint(ctx); !errors.Is(err, context.Canceled) {
 			t.Errorf("got error %v, want %v", err, context.Canceled)
 		}
 	})
 
 	t.Run("other data loggers are not held up", func(t *testing.T) {
 
-		first, err := lockSolarmanEndpoint(context.Background(), "192.0.2.3:8899")
+		first, err := deviceAt("192.0.2.3").lockEndpoint(context.Background())
 
 		if err != nil {
 			t.Fatal(err)
@@ -1212,7 +1218,7 @@ func TestLockSolarmanEndpoint(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 
-		other, err := lockSolarmanEndpoint(ctx, "192.0.2.4:8899")
+		other, err := deviceAt("192.0.2.4").lockEndpoint(ctx)
 
 		if err != nil {
 			t.Fatalf("a device of another logger had to wait: %v", err)

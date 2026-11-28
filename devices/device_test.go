@@ -22,7 +22,7 @@ func TestNew(t *testing.T) {
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
 
-				got, err := New(tt.cfg)
+				got, err := New(tt.cfg, discardLog)
 
 				if err != nil {
 					t.Fatal(err)
@@ -44,14 +44,14 @@ func TestNew(t *testing.T) {
 
 	t.Run("passes on the error of the device", func(t *testing.T) {
 
-		if _, err := New(conf.JkBmsBtConf{Protocol: "unknown"}); err == nil {
+		if _, err := New(conf.JkBmsBtConf{Protocol: "unknown"}, discardLog); err == nil {
 			t.Error("expected an error")
 		}
 	})
 
 	t.Run("no configuration", func(t *testing.T) {
 
-		if _, err := New(nil); err == nil {
+		if _, err := New(nil, discardLog); err == nil {
 			t.Error("expected an error")
 		}
 	})

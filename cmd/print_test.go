@@ -73,14 +73,14 @@ func TestFindDevice(t *testing.T) {
 
 	t.Run("creates the named device", func(t *testing.T) {
 
-		if _, err := findDevice(configured, "bms"); err != nil {
+		if _, err := findDevice(configured, "bms", discardLog); err != nil {
 			t.Error(err)
 		}
 	})
 
 	t.Run("unknown name lists the configured ones", func(t *testing.T) {
 
-		_, err := findDevice(configured, "nope")
+		_, err := findDevice(configured, "nope", discardLog)
 
 		if err == nil || !strings.Contains(err.Error(), `unknown device "nope"`) || !strings.Contains(err.Error(), "bad, bms, inv") {
 			t.Errorf("got error %v", err)
@@ -89,7 +89,7 @@ func TestFindDevice(t *testing.T) {
 
 	t.Run("invalid device names it", func(t *testing.T) {
 
-		_, err := findDevice(configured, "bad")
+		_, err := findDevice(configured, "bad", discardLog)
 
 		if err == nil || !strings.Contains(err.Error(), `device "bad"`) {
 			t.Errorf("got error %v", err)

@@ -3,6 +3,7 @@ package devices
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 	"strings"
@@ -98,6 +99,8 @@ type invertorBtDevice struct {
 
 	// interval is how often a stream reads the inverter.
 	interval time.Duration
+
+	logger *slog.Logger
 }
 
 const (
@@ -108,8 +111,8 @@ const (
 	invertorBtDiscoveryTimeout = 30 * time.Second
 )
 
-// NewInvertorBtDevice creates the inverter device.
-func NewInvertorBtDevice(cfg conf.InverterBtConf) (Device, error) {
+// NewInvertorBtDevice creates the inverter device. Its messages go to logger, with the attribute component.
+func NewInvertorBtDevice(cfg conf.InverterBtConf, logger *slog.Logger) (Device, error) {
 
 	if cfg.Interval < 0 {
 		return nil, fmt.Errorf("interval must not be negative, got %v", cfg.Interval)
@@ -122,6 +125,7 @@ func NewInvertorBtDevice(cfg conf.InverterBtConf) (Device, error) {
 	return &invertorBtDevice{
 		addr:     cfg.Mac,
 		interval: cfg.Interval,
+		logger:   logger.With("component", "inverter-bt"),
 	}, nil
 }
 
@@ -134,7 +138,7 @@ func (bt *invertorBtDevice) Interval() time.Duration {
 // and the discovery, a D-Bus call that has started ends on its own.
 func (bt *invertorBtDevice) Read(ctx context.Context) ([]metrics.Metric, error) {
 
-	chars, err := getCharacteristics(ctx, bt.addr, []string{CHAR_0X2A01, CHAR_0X2A02, CHAR_0X2A03, CHAR_0X2A04, CHAR_0X2A05, CHAR_0X2A06, CHAR_0X2A07, CHAR_0X2A08, CHAR_0X2A09, CHAR_0X2A0B})
+	chars, err := getCharacteristics(ctx, bt.logger, bt.addr,[]string{CHAR_0X2A01, CHAR_0X2A02, CHAR_0X2A03, CHAR_0X2A04, CHAR_0X2A05, CHAR_0X2A06, CHAR_0X2A07, CHAR_0X2A08, CHAR_0X2A09, CHAR_0X2A0B})
 
 	if err != nil {
 		return nil, err
@@ -151,7 +155,7 @@ func (bt *invertorBtDevice) Read(ctx context.Context) ([]metrics.Metric, error) 
 	return metrics, nil
 }
 
-func getCharacteristics(ctx context.Context, addr string, uuids []string) (map[string][]byte, error) {
+func getCharacteristics(ctx context.Context, logger *slog.Logger, addr string, uuids []string) (map[string][]byte, error) {
 
 	// Only one device at a time is found and connected, the Bluetooth stack does not discover twice.
 	unlock, err := lockSetup(ctx)
@@ -160,7 +164,7 @@ func getCharacteristics(ctx context.Context, addr string, uuids []string) (map[s
 		return nil, err
 	}
 
-	dev, err := connectDevice(ctx, addr)
+	dev, err := connectDevice(ctx, logger, addr)
 
 	unlock()
 
@@ -170,7 +174,7 @@ func getCharacteristics(ctx context.Context, addr string, uuids []string) (map[s
 
 	defer dev.Disconnect()
 
-	btLog.Print("Reading...")
+	logger.Debug("Reading")
 
 	chars, err := dev.GetCharacteristics()
 
@@ -189,22 +193,25 @@ func getCharacteristics(ctx context.Context, addr string, uuids []string) (map[s
 			value, err := char.ReadValue(make(map[string]interface{}))
 
 			if err != nil {
-				btLog.Printf("Reading %s failed: %v", uuid, err)
+				logger.Warn("Reading failed","uuid", uuid, "error", err)
 				continue
 			}
+
+			// Only the size is logged, never the data.
+			logger.Debug("Received a value", "uuid", uuid, "bytes", len(value))
 
 			values[uuid] = value
 		}
 	}
 
-	btLog.Print("Received the values of the inverter")
+	logger.Debug("Received the values of the inverter")
 
 	return values, nil
 }
 
-func connectDevice(ctx context.Context, addr string) (*device.Device1, error) {
+func connectDevice(ctx context.Context, logger *slog.Logger, addr string) (*device.Device1, error) {
 
-	dev, err := findDevice(ctx, addr)
+	dev, err := findDevice(ctx, logger, addr)
 
 	if err != nil {
 		return nil, err
@@ -216,14 +223,14 @@ func connectDevice(ctx context.Context, addr string) (*device.Device1, error) {
 
 	if !dev.Properties.Paired {
 
-		err = pairDevice(dev)
+		err = pairDevice(logger, dev)
 
 		if err != nil {
 			return nil, fmt.Errorf("pair with %s: %w", addr, err)
 		}
 	}
 
-	btLog.Printf("Connecting to %s...", addr)
+	logger.Debug("Connecting", "address", addr)
 
 	err = dev.Connect()
 
@@ -231,14 +238,14 @@ func connectDevice(ctx context.Context, addr string) (*device.Device1, error) {
 		return nil, fmt.Errorf("connect to %s: %w", addr, err)
 	}
 
-	btLog.Print("Connected!")
+	logger.Debug("Connected")
 
 	return dev, nil
 }
 
 // findDevice returns the inverter with the address. When the Bluetooth stack does not know it yet, it
 // discovers until the inverter is seen, invertorBtDiscoveryTimeout passes or ctx is done.
-func findDevice(ctx context.Context, addr string) (*device.Device1, error) {
+func findDevice(ctx context.Context, logger *slog.Logger, addr string) (*device.Device1, error) {
 
 	a, err := adapter.GetDefaultAdapter()
 
@@ -261,7 +268,7 @@ func findDevice(ctx context.Context, addr string) (*device.Device1, error) {
 
 	defer cancel()
 
-	btLog.Print("Discovering...")
+	logger.Debug("Discovering")
 
 	err = a.StartDiscovery()
 
@@ -293,7 +300,7 @@ func findDevice(ctx context.Context, addr string) (*device.Device1, error) {
 				continue
 			}
 
-			btLog.Print("Found!")
+			logger.Debug("Found")
 
 			return dev, nil
 
@@ -306,7 +313,7 @@ func findDevice(ctx context.Context, addr string) (*device.Device1, error) {
 	}
 }
 
-func pairDevice(dev *device.Device1) error {
+func pairDevice(logger *slog.Logger, dev *device.Device1) error {
 
 	conn, err := dbus.SystemBus()
 
@@ -324,7 +331,7 @@ func pairDevice(dev *device.Device1) error {
 
 	defer agent.RemoveAgent(ag)
 
-	btLog.Print("Pairing...")
+	logger.Debug("Pairing")
 
 	err = dev.Pair()
 
@@ -338,7 +345,7 @@ func pairDevice(dev *device.Device1) error {
 		return err
 	}
 
-	btLog.Print("Paired!")
+	logger.Debug("Paired")
 
 	return nil
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/signal"
 	"strings"
@@ -31,8 +32,9 @@ func init() {
 	rootCmd.AddCommand(printCmd)
 }
 
-// findDevice creates the configured device with the given name.
-func findDevice(configured conf.DevicesConf, name string) (devices.Device, error) {
+// findDevice creates the configured device with the given name. It logs to logger with the name as the attribute
+// device.
+func findDevice(configured conf.DevicesConf, name string, logger *slog.Logger) (devices.Device, error) {
 
 	cfg, ok := configured[name]
 
@@ -40,7 +42,7 @@ func findDevice(configured conf.DevicesConf, name string) (devices.Device, error
 		return nil, fmt.Errorf("unknown device %q, the configuration has: %s", name, strings.Join(deviceNames(configured), ", "))
 	}
 
-	device, err := devices.New(cfg)
+	device, err := devices.New(cfg, logger.With("device", name))
 
 	if err != nil {
 		return nil, fmt.Errorf("device %q: %w", name, err)
@@ -68,7 +70,7 @@ func runPrint(cmd *cobra.Command, args []string) error {
 
 	for _, name := range names {
 
-		device, err := findDevice(root.Devices, name)
+		device, err := findDevice(root.Devices, name, logger)
 
 		if err != nil {
 			return err

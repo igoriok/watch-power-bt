@@ -3,6 +3,7 @@ package output
 import (
 	"encoding/json"
 	"log"
+	"log/slog"
 	"os"
 
 	"watch-power-bt/metrics"
@@ -14,6 +15,7 @@ type mqttOutput struct {
 	client mqtt.Client
 	topic  string
 	qos    byte
+	logger *slog.Logger
 }
 
 func init() {
@@ -23,10 +25,11 @@ func init() {
 	mqtt.DEBUG = log.New(os.Stderr, "[DEBUG] ", 0)
 }
 
-func NewMqttOutput(server string, topic string) Output {
+func NewMqttOutput(server string, topic string, logger *slog.Logger) Output {
 	return &mqttOutput{
 		client: newClient(server),
 		topic:  topic,
+		logger: logger,
 	}
 }
 
@@ -51,7 +54,7 @@ func (output *mqttOutput) Write(list []metrics.Metric) error {
 
 func (output *mqttOutput) connect() error {
 
-	log.Print("Connecting...")
+	output.logger.Debug("Connecting to the MQTT broker")
 
 	t := output.client.Connect()
 
@@ -59,7 +62,7 @@ func (output *mqttOutput) connect() error {
 		return t.Error()
 	}
 
-	log.Print("Connected!")
+	output.logger.Debug("Connected to the MQTT broker")
 
 	return nil
 }
@@ -70,7 +73,7 @@ func (output *mqttOutput) disconnect() {
 
 func (output *mqttOutput) publish(data interface{}) error {
 
-	log.Print("Publishing...")
+	output.logger.Debug("Publishing", "topic", output.topic)
 
 	t := output.client.Publish(output.topic, output.qos, false, data)
 
@@ -78,7 +81,7 @@ func (output *mqttOutput) publish(data interface{}) error {
 		return t.Error()
 	}
 
-	log.Print("Published!")
+	output.logger.Debug("Published", "topic", output.topic)
 
 	return nil
 }

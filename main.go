@@ -1,20 +1,17 @@
 package main
 
 import (
-	"log"
+	"log/slog"
 	"os"
 	"watch-power-bt/cmd"
 )
-
-func init() {
-	log.SetOutput(os.Stderr)
-}
 
 func main() {
 
 	err := cmd.Execute()
 
 	if err != nil {
-		log.Fatal(err)
+		slog.Error("The command failed", "error", err)
+		os.Exit(1)
 	}
 }

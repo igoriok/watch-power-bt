@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
@@ -58,7 +58,7 @@ func runProm(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	devs, err := newPromDevices(root.Devices)
+	devs, err := newPromDevices(root.Devices, logger)
 
 	if err != nil {
 		return err
@@ -72,7 +72,7 @@ func runProm(cmd *cobra.Command, args []string) error {
 	defer stop()
 
 	// Every device streams into the collector, the scrapes only read what it has.
-	values := metrics.NewCollector()
+	values := metrics.NewCollector(logger)
 
 	var streams sync.WaitGroup
 
@@ -100,7 +100,7 @@ func runProm(cmd *cobra.Command, args []string) error {
 		served <- server.ListenAndServe()
 	}()
 
-	log.Printf("Serving %d devices on %s", len(devs), promListen)
+	logger.Info("Serving the metrics","devices", len(devs), "address", promListen)
 
 	var result error
 
@@ -129,14 +129,15 @@ func runProm(cmd *cobra.Command, args []string) error {
 	select {
 	case <-stopped:
 	case <-time.After(10 * time.Second):
-		log.Print("The streams did not stop in time")
+		logger.Warn("The streams did not stop in time")
 	}
 
 	return result
 }
 
-// newPromDevices creates the devices of the configuration, sorted by name.
-func newPromDevices(configured conf.DevicesConf) ([]namedDevice, error) {
+// newPromDevices creates the devices of the configuration, sorted by name. Every device logs to logger with its
+// name as the attribute device.
+func newPromDevices(configured conf.DevicesConf, logger *slog.Logger) ([]namedDevice, error) {
 
 	if len(configured) == 0 {
 		return nil, fmt.Errorf("the configuration has no devices")
@@ -146,7 +147,7 @@ func newPromDevices(configured conf.DevicesConf) ([]namedDevice, error) {
 
 	for _, name := range deviceNames(configured) {
 
-		device, err := devices.New(configured[name])
+		device, err := devices.New(configured[name], logger.With("device", name))
 
 		if err != nil {
 			return nil, fmt.Errorf("device %q: %w", name, err)

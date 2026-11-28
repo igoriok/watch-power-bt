@@ -3,7 +3,7 @@ package metrics
 import (
 	"context"
 	"errors"
-	"log"
+	"log/slog"
 	"sync"
 	"time"
 )
@@ -18,6 +18,8 @@ type Collector struct {
 	mu    sync.RWMutex
 	state map[string]snapshot
 
+	logger *slog.Logger
+
 	// minBackoff is the wait before a stream that failed is started again, it doubles with every failure
 	// until it is maxBackoff and starts over after a stream that sent metrics.
 	minBackoff, maxBackoff time.Duration
@@ -29,10 +31,12 @@ type snapshot struct {
 	updated time.Time
 }
 
-// NewCollector creates a collector that starts a stream again after a second at first and a minute at most.
-func NewCollector() *Collector {
+// NewCollector creates a collector that starts a stream again after a second at first and a minute at most. It
+// logs the streams that failed to logger.
+func NewCollector(logger *slog.Logger) *Collector {
 	return &Collector{
 		state:      map[string]snapshot{},
+		logger:     logger,
 		minBackoff: time.Second,
 		maxBackoff: time.Minute,
 	}
@@ -101,7 +105,7 @@ func (c *Collector) Run(ctx context.Context, name string, stream StreamFunc) {
 			err = errors.New("the stream ended")
 		}
 
-		log.Printf("Streaming %s failed, trying again in %v: %v", name, backoff, err)
+		c.logger.Warn("Streaming failed, trying again", "device", name, "retry_in", backoff, "error", err)
 
 		wait := time.NewTimer(backoff)
 

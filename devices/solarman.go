@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"math/rand/v2"
 	"net"
 	"sort"
@@ -36,10 +36,6 @@ const (
 	solarmanReadSize = 1024
 )
 
-// solarmanLog is the logger of the Solarman V5 devices, every message starts with "solarman: ". It never
-// logs the data that was sent or received.
-var solarmanLog = log.New(log.Writer(), "solarman: ", log.LstdFlags|log.Lmsgprefix)
-
 // solarmanDevice is an inverter that is read through its Solarman Wi-Fi data logger over TCP. A read
 // asks for the registers of the model in blocks, with the Modbus requests that the data logger carries to the
 // inverter.
@@ -47,6 +43,9 @@ type solarmanDevice struct {
 	// conf is the configuration with the defaults applied, see solarmanResolveConf.
 	conf   conf.SolarmanConf
 	blocks []solarmanBlock
+
+	// logger never gets the data that was sent or received.
+	logger *slog.Logger
 
 	// unsupported holds the start of the optional blocks that the inverter answered with an exception. It does
 	// not have them, so it is not asked for them again.
@@ -58,8 +57,9 @@ type solarmanDevice struct {
 	conn *solarmanConn
 }
 
-// NewSolarmanDevice creates the device of an inverter behind a Solarman data logger.
-func NewSolarmanDevice(cfg conf.SolarmanConf) (Device, error) {
+// NewSolarmanDevice creates the device of an inverter behind a Solarman data logger. Its messages go to logger,
+// with the attribute component.
+func NewSolarmanDevice(cfg conf.SolarmanConf, logger *slog.Logger) (Device, error) {
 
 	cfg, err := solarmanResolveConf(cfg)
 
@@ -70,6 +70,7 @@ func NewSolarmanDevice(cfg conf.SolarmanConf) (Device, error) {
 	return &solarmanDevice{
 		conf:   cfg,
 		blocks: solarmanModels[cfg.Model],
+		logger: logger.With("component", "solarman"),
 	}, nil
 }
 
@@ -78,7 +79,7 @@ func NewSolarmanDevice(cfg conf.SolarmanConf) (Device, error) {
 // a read fails or the device is closed. Only one device at a time talks to a data logger.
 func (s *solarmanDevice) Read(ctx context.Context) ([]metrics.Metric, error) {
 
-	unlock, err := lockSolarmanEndpoint(ctx, s.address())
+	unlock, err := s.lockEndpoint(ctx)
 
 	if err != nil {
 		return nil, err
@@ -178,9 +179,11 @@ var (
 	solarmanEndpoints   = map[string]chan struct{}{}
 )
 
-// lockSolarmanEndpoint waits until no other device is talking to the data logger at the address and returns the
+// lockEndpoint waits until no other device is talking to the data logger of this device and returns the
 // function that ends the wait of the next one. It returns the error of ctx if that is done first.
-func lockSolarmanEndpoint(ctx context.Context, address string) (unlock func(), err error) {
+func (s *solarmanDevice) lockEndpoint(ctx context.Context) (unlock func(), err error) {
+
+	address := s.address()
 
 	solarmanEndpointsMu.Lock()
 
@@ -208,7 +211,7 @@ func (s *solarmanDevice) dial(ctx context.Context) (*solarmanConn, error) {
 
 	dialer := net.Dialer{Timeout: s.conf.Timeout}
 
-	solarmanLog.Printf("Connecting to %s...", address)
+	s.logger.Debug("Connecting", "address", address)
 
 	conn, err := dialer.DialContext(ctx, "tcp", address)
 
@@ -216,11 +219,12 @@ func (s *solarmanDevice) dial(ctx context.Context) (*solarmanConn, error) {
 		return nil, fmt.Errorf("connect to %s: %w", address, err)
 	}
 
-	solarmanLog.Print("Connected!")
+	s.logger.Debug("Connected")
 
 	return &solarmanConn{
-		conf: s.conf,
-		conn: conn,
+		conf:   s.conf,
+		logger: s.logger,
+		conn:   conn,
 		// Like pysolarman, the first sequence number is random. The data logger echoes it.
 		seq: byte(rand.IntN(0xfe) + 1),
 	}, nil
@@ -228,8 +232,9 @@ func (s *solarmanDevice) dial(ctx context.Context) (*solarmanConn, error) {
 
 // solarmanConn is an open connection to a Solarman data logger.
 type solarmanConn struct {
-	conf conf.SolarmanConf
-	conn net.Conn
+	conf   conf.SolarmanConf
+	logger *slog.Logger
+	conn   net.Conn
 
 	assembler proto.SolarmanV5Assembler
 
@@ -246,7 +251,7 @@ func (c *solarmanConn) Close() error {
 // exception is skipped and passed to unsupported, which can be nil.
 func (c *solarmanConn) read(ctx context.Context, blocks []solarmanBlock, unsupported func(solarmanBlock)) ([]metrics.Metric, error) {
 
-	solarmanLog.Print("Requesting the registers of the inverter...")
+	c.logger.Debug("Requesting the registers of the inverter")
 
 	var metrics []metrics.Metric
 
@@ -260,7 +265,7 @@ func (c *solarmanConn) read(ctx context.Context, blocks []solarmanBlock, unsuppo
 			var modbusErr *proto.ModbusError
 
 			if block.optional && errors.As(err, &modbusErr) {
-				solarmanLog.Printf("Skipping the registers %d to %d from now on: %v", block.start, block.start+block.count-1, err)
+				c.logger.Warn("Skipping the registers from now on", "first", block.start, "last", block.start+block.count-1, "error", err)
 
 				if unsupported != nil {
 					unsupported(block)
@@ -275,7 +280,7 @@ func (c *solarmanConn) read(ctx context.Context, blocks []solarmanBlock, unsuppo
 		metrics = append(metrics, block.layout.Decode(registers)...)
 	}
 
-	solarmanLog.Print("Received the registers of the inverter")
+	c.logger.Debug("Received the registers of the inverter")
 
 	return metrics, nil
 }
@@ -325,8 +330,11 @@ func (c *solarmanConn) readRegisters(ctx context.Context, function byte, start, 
 	_, err = c.conn.Write(frame)
 
 	if err != nil {
-		return nil, solarmanIOError(ctx, err)
+		return nil, c.ioError(ctx, err)
 	}
+
+	// Only the size is logged, never the data.
+	c.logger.Debug("Sent to the data logger", "bytes", len(frame))
 
 	buf := make([]byte, solarmanReadSize)
 
@@ -335,8 +343,10 @@ func (c *solarmanConn) readRegisters(ctx context.Context, function byte, start, 
 		n, err := c.conn.Read(buf)
 
 		if err != nil {
-			return nil, solarmanIOError(ctx, err)
+			return nil, c.ioError(ctx, err)
 		}
+
+		c.logger.Debug("Received from the data logger", "bytes", n)
 
 		registers, answered, err := c.handle(c.assembler.Push(buf[:n]), request)
 
@@ -386,8 +396,8 @@ func (c *solarmanConn) handle(frames [][]byte, request []byte) (registers []byte
 	return registers, answered, err
 }
 
-// solarmanIOError is the error of the context when that is what stopped the connection.
-func solarmanIOError(ctx context.Context, err error) error {
+// ioError is the error of the context when that is what stopped the connection.
+func (c *solarmanConn) ioError(ctx context.Context, err error) error {
 
 	if ctx.Err() != nil {
 		return ctx.Err()

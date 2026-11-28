@@ -4,11 +4,35 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"log"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
 )
+
+// discardLog is the logger of the tests that do not look at the log.
+var discardLog = slog.New(slog.DiscardHandler)
+
+// newTestLog creates a logger that writes the messages of every level to the buffer that it returns, without the
+// time.
+func newTestLog() (*slog.Logger, *bytes.Buffer) {
+
+	var buf bytes.Buffer
+
+	logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{
+		Level: slog.LevelDebug,
+		ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
+
+			if a.Key == slog.TimeKey {
+				return slog.Attr{}
+			}
+
+			return a
+		},
+	}))
+
+	return logger, &buf
+}
 
 func TestLockSetup(t *testing.T) {
 
@@ -64,7 +88,7 @@ func TestBtSleep(t *testing.T) {
 // An address that is not one is refused before the Bluetooth stack is used, so this needs no adapter.
 func TestBtConnectInvalidAddress(t *testing.T) {
 
-	_, err := btConnect(context.Background(), "not an address", time.Second, 1)
+	_, err := newBtClient(discardLog).connect(context.Background(), "not an address", time.Second, 1)
 
 	if err == nil || !strings.Contains(err.Error(), "invalid address") {
 		t.Errorf("got error %v, want one about the address", err)
@@ -73,17 +97,7 @@ func TestBtConnectInvalidAddress(t *testing.T) {
 
 func TestBtNotifyTo(t *testing.T) {
 
-	// log to a buffer and put the logger back afterwards
-	var buf bytes.Buffer
-
-	original := btLog
-	btLog = log.New(&buf, "bt: ", 0)
-
-	t.Cleanup(func() { btLog = original })
-
-	t.Run("sends a copy of the data and logs nothing", func(t *testing.T) {
-
-		buf.Reset()
+	t.Run("sends a copy of the data", func(t *testing.T) {
 
 		values := make(chan []byte, 1)
 
@@ -98,10 +112,6 @@ func TestBtNotifyTo(t *testing.T) {
 
 		if got := <-values; !bytes.Equal(got, []byte{0x55, 0xaa, 0xeb, 0x90}) {
 			t.Errorf("got % x, want the data as it was notified", got)
-		}
-
-		if buf.Len() != 0 {
-			t.Errorf("got the log %q, want none", buf.String())
 		}
 	})
 
@@ -125,17 +135,4 @@ func TestBtNotifyTo(t *testing.T) {
 			t.Fatal("the notification callback is still waiting")
 		}
 	})
-}
-
-func TestBtLog(t *testing.T) {
-
-	var buf bytes.Buffer
-
-	logger := log.New(&buf, btLog.Prefix(), btLog.Flags())
-
-	logger.Print("Connecting...")
-
-	if got := buf.String(); !strings.HasSuffix(got, " bt: Connecting...\n") {
-		t.Errorf("got %q, want the message after the prefix \"bt: \"", got)
-	}
 }

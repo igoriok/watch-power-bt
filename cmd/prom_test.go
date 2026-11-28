@@ -45,7 +45,7 @@ func TestPromHandler(t *testing.T) {
 
 	now := time.Now()
 
-	values := metrics.NewCollector()
+	values := metrics.NewCollector(discardLog)
 
 	values.Set("garage", []metrics.Metric{
 		{Def: voltage, Value: float32(53.5)},
@@ -94,7 +94,7 @@ func TestNewPromDevices(t *testing.T) {
 		devs, err := newPromDevices(conf.DevicesConf{
 			"b": conf.InverterBtConf{Mac: "00:00:00:00:00:01"},
 			"a": conf.JkBmsBtConf{Mac: "00:00:00:00:00:02", Protocol: "jk02_24s"},
-		})
+		}, discardLog)
 
 		if err != nil {
 			t.Fatal(err)
@@ -113,7 +113,7 @@ func TestNewPromDevices(t *testing.T) {
 
 		devs, err := newPromDevices(conf.DevicesConf{
 			"deye": conf.SolarmanConf{Address: "192.168.1.24", Serial: 123456789, Model: "deye-sg03lp1"},
-		})
+		}, discardLog)
 
 		if err != nil {
 			t.Fatal(err)
@@ -130,7 +130,7 @@ func TestNewPromDevices(t *testing.T) {
 		_, err := newPromDevices(conf.DevicesConf{
 			"a-b": conf.InverterBtConf{},
 			"a_b": conf.InverterBtConf{},
-		})
+		}, discardLog)
 
 		if err != nil {
 			t.Error(err)
@@ -151,7 +151,7 @@ func TestNewPromDevices(t *testing.T) {
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
 
-				_, err := newPromDevices(tt.cfg)
+				_, err := newPromDevices(tt.cfg, discardLog)
 
 				if err == nil || !strings.Contains(err.Error(), tt.want) {
 					t.Errorf("got error %v, want one with %q", err, tt.want)

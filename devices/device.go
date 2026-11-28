@@ -3,6 +3,7 @@ package devices
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"watch-power-bt/conf"
@@ -20,16 +21,17 @@ type Device interface {
 	Interval() time.Duration
 }
 
-// New creates the device that the configuration is of.
-func New(cfg conf.DeviceConf) (Device, error) {
+// New creates the device that the configuration is of. The device logs to logger, adding the attribute component
+// with its type.
+func New(cfg conf.DeviceConf, logger *slog.Logger) (Device, error) {
 
 	switch c := cfg.(type) {
 	case conf.InverterBtConf:
-		return NewInvertorBtDevice(c)
+		return NewInvertorBtDevice(c, logger)
 	case conf.JkBmsBtConf:
-		return NewJkBmsBtDevice(c)
+		return NewJkBmsBtDevice(c, logger)
 	case conf.SolarmanConf:
-		return NewSolarmanDevice(c)
+		return NewSolarmanDevice(c, logger)
 	case nil:
 		return nil, fmt.Errorf("no device configuration")
 	default:

@@ -26,9 +26,27 @@ func TestInvertorBtMetricsAreDescribed(t *testing.T) {
 	}
 }
 
+func TestInvertorBtDeviceLogs(t *testing.T) {
+
+	logger, buf := newTestLog()
+
+	device, err := NewInvertorBtDevice(conf.InverterBtConf{Mac: "00:00:00:00:00:00"}, logger.With("device", "inv"))
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	device.(*invertorBtDevice).logger.Debug("one")
+
+	// The device adds its component to what the caller put on the logger.
+	if got, want := buf.String(), "level=DEBUG msg=one device=inv component=inverter-bt\n"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
 func TestNewInvertorBtDevice(t *testing.T) {
 
-	if _, err := NewInvertorBtDevice(conf.InverterBtConf{Mac: "00:00:00:00:00:00"}); err != nil {
+	if _, err := NewInvertorBtDevice(conf.InverterBtConf{Mac: "00:00:00:00:00:00"}, discardLog); err != nil {
 		t.Error(err)
 	}
 }
@@ -37,7 +55,7 @@ func TestNewInvertorBtDeviceInterval(t *testing.T) {
 
 	t.Run("default", func(t *testing.T) {
 
-		device, err := NewInvertorBtDevice(conf.InverterBtConf{Mac: "00:00:00:00:00:00"})
+		device, err := NewInvertorBtDevice(conf.InverterBtConf{Mac: "00:00:00:00:00:00"}, discardLog)
 
 		if err != nil {
 			t.Fatal(err)
@@ -50,7 +68,7 @@ func TestNewInvertorBtDeviceInterval(t *testing.T) {
 
 	t.Run("configured", func(t *testing.T) {
 
-		device, err := NewInvertorBtDevice(conf.InverterBtConf{Mac: "00:00:00:00:00:00", Interval: 3 * time.Second})
+		device, err := NewInvertorBtDevice(conf.InverterBtConf{Mac: "00:00:00:00:00:00", Interval: 3 * time.Second}, discardLog)
 
 		if err != nil {
 			t.Fatal(err)
@@ -63,7 +81,7 @@ func TestNewInvertorBtDeviceInterval(t *testing.T) {
 
 	t.Run("negative", func(t *testing.T) {
 
-		if _, err := NewInvertorBtDevice(conf.InverterBtConf{Interval: -time.Second}); err == nil {
+		if _, err := NewInvertorBtDevice(conf.InverterBtConf{Interval: -time.Second}, discardLog); err == nil {
 			t.Error("expected an error")
 		}
 	})

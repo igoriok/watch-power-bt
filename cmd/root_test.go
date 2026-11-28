@@ -1,11 +1,17 @@
 package cmd
 
 import (
+	"bytes"
+	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+// discardLog is the logger of the tests that do not look at the log.
+var discardLog = slog.New(slog.DiscardHandler)
 
 func TestFindConfig(t *testing.T) {
 
@@ -58,6 +64,56 @@ func TestFindConfig(t *testing.T) {
 
 		if err == nil || !strings.Contains(err.Error(), missing) {
 			t.Errorf("got error %v, want one that lists the paths", err)
+		}
+	})
+}
+
+func TestNewLogger(t *testing.T) {
+
+	t.Run("the level hides what is below it", func(t *testing.T) {
+
+		var buf bytes.Buffer
+
+		logger, err := newLogger("info", &buf)
+
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		logger.Debug("hidden")
+		logger.Info("shown")
+		logger.Warn("also shown")
+
+		got := buf.String()
+
+		if strings.Contains(got, "hidden") || !strings.Contains(got, "msg=shown") || !strings.Contains(got, "msg=\"also shown\"") {
+			t.Errorf("got %q", got)
+		}
+	})
+
+	t.Run("debug shows everything, in any case", func(t *testing.T) {
+
+		var buf bytes.Buffer
+
+		logger, err := newLogger("DEBUG", &buf)
+
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		logger.Debug("detail", "address", "AA:BB")
+
+		if got := buf.String(); !strings.Contains(got, "level=DEBUG msg=detail address=AA:BB") {
+			t.Errorf("got %q", got)
+		}
+	})
+
+	t.Run("an unknown level is refused", func(t *testing.T) {
+
+		_, err := newLogger("loud", io.Discard)
+
+		if err == nil || !strings.Contains(err.Error(), "loud") {
+			t.Errorf("got error %v, want one that names the level", err)
 		}
 	})
 }

@@ -3,9 +3,13 @@ package metrics
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"testing"
 	"time"
 )
+
+// discardLog is the logger of the tests that do not look at the log.
+var discardLog = slog.New(slog.DiscardHandler)
 
 func testMetrics(value float32) []Metric {
 	return []Metric{{Def: NewGauge("battery_voltage", "Battery voltage", "%.1f V"), Value: value}}
@@ -13,7 +17,7 @@ func testMetrics(value float32) []Metric {
 
 func TestCollectorGet(t *testing.T) {
 
-	c := NewCollector()
+	c := NewCollector(discardLog)
 	now := time.Now()
 
 	t.Run("nothing yet", func(t *testing.T) {
@@ -66,7 +70,7 @@ func TestCollectorRun(t *testing.T) {
 
 	t.Run("keeps what the stream sends and stops with the context", func(t *testing.T) {
 
-		c := NewCollector()
+		c := NewCollector(discardLog)
 
 		sent := make(chan struct{})
 
@@ -103,7 +107,7 @@ func TestCollectorRun(t *testing.T) {
 
 	t.Run("starts a stream that failed again and forgets what it sent", func(t *testing.T) {
 
-		c := NewCollector()
+		c := NewCollector(discardLog)
 		c.minBackoff = time.Millisecond
 		c.maxBackoff = 2 * time.Millisecond
 
@@ -151,7 +155,7 @@ func TestCollectorRun(t *testing.T) {
 
 	t.Run("a cancelled context is not followed by another start", func(t *testing.T) {
 
-		c := NewCollector()
+		c := NewCollector(discardLog)
 		c.minBackoff = time.Millisecond
 
 		var count int
@@ -173,7 +177,7 @@ func TestCollectorRun(t *testing.T) {
 
 	t.Run("the wait doubles up to the maximum", func(t *testing.T) {
 
-		c := NewCollector()
+		c := NewCollector(discardLog)
 		c.minBackoff = 2 * time.Millisecond
 		c.maxBackoff = 8 * time.Millisecond
 
