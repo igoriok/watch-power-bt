@@ -1,0 +1,15 @@
+# Not needed to build, and the configuration holds credentials (the MQTT password, the BMS addresses).
+.git
+.github
+.claude
+.vscode
+scripts
+Dockerfile
+.dockerignore
+
+# Configuration, logs and the binaries that were built on the host.
+*.yml
+*.yaml
+*.log
+watch-power-bt
+watch-power-bt.exe
