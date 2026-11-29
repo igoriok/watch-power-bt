@@ -2,7 +2,8 @@
 
 # Build on the platform of the builder and cross-compile, so that a build for arm64 or arm/v6 does not run under
 # emulation. The application is pure Go (BlueZ is reached over D-Bus), so the binary is static.
-FROM --platform=$BUILDPLATFORM golang:1.26 AS build
+# The alpine variant is used because the Debian one has no linux/arm/v6 image, in case the build runs on such a host.
+FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS build
 
 ARG TARGETOS
 ARG TARGETARCH
@@ -24,7 +25,10 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
 # D-Bus system bus, and BlueZ only lets root and the users of the host's "bluetooth" group talk to it. A user of the
 # image does not exist on the host, so it would be refused. A setup that only reads Solarman data loggers does not
 # need Bluetooth, and can run as another user, see the README.
-FROM gcr.io/distroless/static-debian12
+#
+# Alpine has an image for linux/arm/v6, distroless has not. It brings a shell for docker exec and the CA certificates.
+# The stage has no RUN, so building it for another platform does not need emulation.
+FROM alpine:3
 
 COPY --from=build /out/watch-power-bt /usr/local/bin/watch-power-bt
 
