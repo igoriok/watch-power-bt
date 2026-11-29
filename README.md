@@ -115,19 +115,36 @@ Run it with the configuration mounted, and with the D-Bus socket of the host if 
 ```
 docker run -d --name watch-power-bt --restart unless-stopped \
   -p 9100:9100 \
+  --security-opt apparmor=unconfined \
   -v /var/run/dbus:/var/run/dbus \
   -v "$(pwd)/watch-power.yml:/etc/watch-power/watch-power.yml:ro" \
   watch-power-bt
 ```
 
+With Docker Compose, `compose.yaml` does the same. Put `watch-power.yml` next to it and start it:
+
+```
+docker compose up -d
+```
+
+It pulls `ghcr.io/igoriok/watch-power-bt:latest`. To build the image from the checkout instead, use
+`docker compose up -d --build`. A setup that only reads Solarman data loggers can delete the D-Bus volume and the
+`security_opt` lines.
+
 The default command is `prom --config /etc/watch-power/watch-power.yml`. To print the values once:
 
 ```
 docker run --rm \
+  --security-opt apparmor=unconfined \
   -v /var/run/dbus:/var/run/dbus \
   -v "$(pwd)/watch-power.yml:/etc/watch-power/watch-power.yml:ro" \
   watch-power-bt print --config /etc/watch-power/watch-power.yml
 ```
+
+`--security-opt apparmor=unconfined` is needed on hosts that use AppArmor (Ubuntu, Debian). The default profile of Docker
+denies D-Bus, and the log then says `enable the Bluetooth adapter: An AppArmor policy prevents this sender from sending
+this message`. Setups that do not use Bluetooth do not need it. In Docker Compose it is
+`security_opt: ["apparmor:unconfined"]`.
 
 The image runs as root. BlueZ only lets root and the users of the host's `bluetooth` group talk to it over D-Bus, and a
 user of the image does not exist on the host, so it would be refused. A setup that only reads Solarman data loggers

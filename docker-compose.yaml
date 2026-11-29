@@ -1,0 +1,16 @@
+services:
+  watch-power-bt:
+    # Pull the published image, or build it here with: docker compose up -d --build
+    image: ghcr.io/igoriok/watch-power-bt:latest
+    build: .
+    container_name: watch-power-bt
+    restart: unless-stopped
+    ports:
+      - "9100:9100"
+    volumes:
+      - ./watch-power.yml:/etc/watch-power/watch-power.yml:ro
+      # Bluetooth devices only: BlueZ on the host is reached over the D-Bus system bus.
+      - /var/run/dbus:/var/run/dbus
+    # Bluetooth devices only: the default AppArmor profile of Docker denies D-Bus.
+    security_opt:
+      - apparmor:unconfined
