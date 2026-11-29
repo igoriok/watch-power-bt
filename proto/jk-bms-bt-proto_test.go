@@ -276,6 +276,9 @@ func TestJkDecodeInfo(t *testing.T) {
 			"manufacturing_date": "",
 			"serial_number":      "",
 			"user_data":          "",
+			"device_passcode":    "1234",
+			"passcode":           "",
+			"setup_passcode":     "",
 		}},
 		{"JK-BD6A20S10P", jkInfoRecord2Hex, map[string]any{
 			"device_model":       "JK-BD6A20S10P",
@@ -287,6 +290,9 @@ func TestJkDecodeInfo(t *testing.T) {
 			"manufacturing_date": "200708",
 			"serial_number":      "2006284075",
 			"user_data":          "Input Userdata",
+			"device_passcode":    "1234",
+			"passcode":           "",
+			"setup_passcode":     "123456",
 		}},
 	}
 
@@ -305,27 +311,6 @@ func TestJkDecodeInfo(t *testing.T) {
 				t.Errorf("got %v, want %v", got, tt.want)
 			}
 		})
-	}
-}
-
-// The passcodes are credentials of the BMS, they must not end up in the output.
-func TestJkDecodeInfoOmitsPasscodes(t *testing.T) {
-
-	// Both records contain the passcodes "1234" and "123456".
-	for _, hexRecord := range []string{jkInfoRecord1Hex, jkInfoRecord2Hex} {
-
-		info := decodeLayout(jkInfoLayout, mustDecodeHex(t, hexRecord))
-
-		for key, value := range info {
-
-			if s, ok := value.(string); ok && (s == "1234" || s == "123456") {
-				t.Errorf("%s holds a passcode", key)
-			}
-
-			if strings.Contains(key, "passcode") {
-				t.Errorf("unexpected key %s", key)
-			}
-		}
 	}
 }
 

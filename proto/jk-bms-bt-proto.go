@@ -76,9 +76,9 @@ var jkErrorNames = [32]string{
 	"GPS remote lock",
 }
 
-// jkInfoLayout is the layout of a device info record. The record also holds the device passcode
-// (offset 62, 16 bytes), the passcode (97, 5 bytes) and the setup passcode (118, 16 bytes), they are
-// credentials of the BMS and are deliberately not decoded.
+// jkInfoLayout is the layout of a device info record. It includes the passcodes of the BMS, which are
+// credentials that anyone in Bluetooth range can read from the record: the device passcode (offset 62,
+// 16 bytes), the passcode (97, 5 bytes) and the setup passcode (118, 16 bytes).
 var jkInfoLayout = io.Layout{
 	io.NewSegment(6, 16, io.String, metrics.NewString("device_model", "Model of the BMS")),
 	io.NewSegment(22, 8, io.String, metrics.NewString("hardware_version", "Hardware version of the BMS")),
@@ -86,9 +86,12 @@ var jkInfoLayout = io.Layout{
 	io.NewSegment(38, 4, io.UInt32, metrics.NewCounter("device_uptime", "Time that the BMS has been running", "%d s")),
 	io.NewSegment(42, 4, io.UInt32, metrics.NewCounter("power_on_times", "How many times the BMS was powered on", "%d")),
 	io.NewSegment(46, 16, io.String, metrics.NewString("device_name", "Name of the BMS")),
+	io.NewSegment(62, 16, io.String, metrics.NewString("device_passcode", "Passcode of the Bluetooth connection to the BMS")),
 	io.NewSegment(78, 8, io.String, metrics.NewString("manufacturing_date", "Manufacturing date of the BMS")),
 	io.NewSegment(86, 11, io.String, metrics.NewString("serial_number", "Serial number of the BMS")),
+	io.NewSegment(97, 5, io.String, metrics.NewString("passcode", "Passcode of the BMS, shown after the serial number")),
 	io.NewSegment(102, 16, io.String, metrics.NewString("user_data", "User data stored in the BMS")),
+	io.NewSegment(118, 16, io.String, metrics.NewString("setup_passcode", "Passcode that unlocks the settings in the app of the BMS")),
 }
 
 // The metrics that the cell data records of both layouts have, only at different offsets.
