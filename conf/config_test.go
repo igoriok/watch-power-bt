@@ -12,6 +12,7 @@ import (
 const sampleConfig = `
 log:
   level: debug
+  file: /var/log/watch-power.log
 output:
   mqtt:
     host: broker.local
@@ -39,7 +40,7 @@ func TestRootConfUnmarshal(t *testing.T) {
 	}
 
 	want := RootConf{
-		Log: LogConf{Level: "debug"},
+		Log: LogConf{Level: "debug", File: "/var/log/watch-power.log"},
 		Output: OutputConf{
 			Mqtt: MqttConf{Host: "broker.local", Port: 1883, User: "me", Pass: "secret"},
 		},

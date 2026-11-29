@@ -27,6 +27,11 @@ type LogConf struct {
 	// Level is the lowest level that is logged: debug, info, warn or error. A value that is not set (empty) is info.
 	// The --log-level flag wins over it.
 	Level string `yaml:"level"`
+
+	// File is the path of a file that the log is also written to, besides stderr. The messages are appended to it,
+	// it is created when it does not exist, and it is never rotated or truncated. A value that is not set (empty)
+	// writes to stderr only.
+	File string `yaml:"file"`
 }
 
 // OutputConf holds the settings of the outputs.
