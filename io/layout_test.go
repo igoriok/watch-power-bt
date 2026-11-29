@@ -50,6 +50,8 @@ func TestReaders(t *testing.T) {
 		{"Bool true", Bool, []byte{2}, true},
 		{"Bool false", Bool, []byte{0}, false},
 		{"String drops the padding", String, []byte{'J', 'K', 0, 0}, "JK"},
+		{"String stops at the first 0x00", String, []byte{'J', 'K', 0, 'x', 'y', 0}, "JK"},
+		{"String drops invalid UTF-8", String, []byte{'J', 0xbf, 'K', 0}, "JK"},
 		{"Int16Div", Int16Div(10), []byte{0xfb, 0xff}, float32(-0.5)},
 		{"UInt16Div", UInt16Div(100), []byte{0x28, 0x14}, float32(51.6)},
 		{"UInt32Div", UInt32Div(1000), []byte{0xe8, 0x03, 0, 0}, float32(1)},

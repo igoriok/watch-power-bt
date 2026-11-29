@@ -49,7 +49,7 @@ var jkErrorNames = [32]string{
 	"MOSFET overtemperature",
 	"Cell count is not equal to settings",
 	"",
-	"Battery is fully charged",
+	"Cell overvoltage",
 	"Battery pack overvoltage",
 	"Charge overcurrent",
 	"Charge short circuit",
@@ -68,7 +68,7 @@ var jkErrorNames = [32]string{
 	"Discharge on failed",
 	"Battery overtemperature",
 	"Temperature sensor anomaly",
-	"PL module anomaly",
+	"Parallel limiter abnormal",
 	"SCP release failed",
 	"Discharge OCP II",
 	"Discharge OCP III",
@@ -101,6 +101,8 @@ var (
 	jkCellResistance   = metrics.NewGauge("cell_resistance", "Wire resistance of the cell", "%.3f Ω")
 	jkAverageCellVolt  = metrics.NewGauge("average_cell_voltage", "Average voltage of the cells", "%.3f V")
 	jkDeltaCellVolt    = metrics.NewGauge("delta_cell_voltage", "Difference between the highest and the lowest cell voltage", "%.3f V")
+	jkHighestCell      = metrics.NewGauge("highest_voltage_cell", "Number of the cell with the highest voltage, the first cell is 1", "%d")
+	jkLowestCell       = metrics.NewGauge("lowest_voltage_cell", "Number of the cell with the lowest voltage, the first cell is 1", "%d")
 	jkBatteryVoltage   = metrics.NewGauge("battery_voltage", "Voltage of the battery", "%.3f V")
 	jkBatteryPower     = metrics.NewGauge("battery_power", "Power of the battery, negative while discharging", "%.1f W")
 	jkBatteryCurrent   = metrics.NewGauge("battery_current", "Current of the battery, negative while discharging", "%.3f A")
@@ -121,13 +123,15 @@ var jk02_24sLayout = slices.Concat(jkBmsBtCellSegments(24, 6, 64), jkBmsBtStatus
 	io.NewSegment(5, 1, io.UInt8, jkRecordCounter),
 	io.NewSegment(58, 2, io.Int16Div(1000), jkAverageCellVolt),
 	io.NewSegment(60, 2, io.Int16Div(1000), jkDeltaCellVolt),
-	io.NewSegment(62, 2, io.Int16Div(1000), metrics.NewGauge("balancer_current", "Current of the balancer", "%.3f A")),
+	io.NewSegment(62, 1, jkBmsBtCellNumber, jkHighestCell),
+	io.NewSegment(63, 1, jkBmsBtCellNumber, jkLowestCell),
 	io.NewSegment(118, 4, io.UInt32Div(1000), jkBatteryVoltage),
 	io.NewSegment(122, 4, jkBmsBtPower(118, 126), jkBatteryPower),
 	io.NewSegment(126, 4, io.Int32Div(1000), jkBatteryCurrent),
 	io.NewSegment(130, 2, jkBmsBtTemp, jkBatteryTemp1),
 	io.NewSegment(132, 2, jkBmsBtTemp, jkBatteryTemp2),
 	io.NewSegment(134, 2, jkBmsBtTemp, jkMosTemperature),
+	io.NewSegment(138, 2, io.Int16Div(1000), jkBalancingCurrent),
 	io.NewSegment(141, 1, io.UInt8, jkBatteryPercent),
 	io.NewSegment(142, 4, io.UInt32Div(1000), jkCapacityRemain),
 	io.NewSegment(146, 4, io.UInt32Div(1000), jkNominalCapacity),
@@ -141,6 +145,8 @@ var jk02_32sLayout = slices.Concat(jkBmsBtCellSegments(32, 6, 80), jkBmsBtStatus
 	io.NewSegment(5, 1, io.UInt8, jkRecordCounter),
 	io.NewSegment(74, 2, io.Int16Div(1000), jkAverageCellVolt),
 	io.NewSegment(76, 2, io.Int16Div(1000), jkDeltaCellVolt),
+	io.NewSegment(78, 1, jkBmsBtCellNumber, jkHighestCell),
+	io.NewSegment(79, 1, jkBmsBtCellNumber, jkLowestCell),
 	io.NewSegment(144, 2, jkBmsBtTemp, jkMosTemperature),
 	io.NewSegment(150, 4, io.UInt32Div(1000), jkBatteryVoltage),
 	io.NewSegment(154, 4, jkBmsBtPower(150, 158), jkBatteryPower),
@@ -291,6 +297,12 @@ func jkBmsBtCellSegments(cells, voltageOffset, resistanceOffset int) io.Layout {
 	}
 
 	return segments
+}
+
+// jkBmsBtCellNumber turns the index of a cell, which the record counts from 0, into its number, which is what
+// the cell label of the voltages uses.
+func jkBmsBtCellNumber(_, raw []byte) (any, bool) {
+	return raw[0] + 1, true
 }
 
 // jkBmsBtCellVoltage is a voltage in V. A cell that is not used reports zero, which has no value.

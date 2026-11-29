@@ -64,9 +64,13 @@ var (
 	// Bool is true when the byte is not zero.
 	Bool = value(func(raw []byte) any { return raw[0] != 0 })
 
-	// String is ASCII text, the 0x00 padding is ignored.
+	// String is ASCII text that ends at the first 0x00, what follows it is padding or leftovers and is ignored.
+	// Bytes that are not valid UTF-8 are dropped, so the value is safe as a label or a payload.
 	String = value(func(raw []byte) any {
-		return strings.ReplaceAll(string(raw), "\x00", "")
+
+		text, _, _ := strings.Cut(string(raw), "\x00")
+
+		return strings.ToValidUTF8(text, "")
 	})
 )
 

@@ -205,16 +205,29 @@ func TestJk02_24SDecode(t *testing.T) {
 		t.Error("unused cell 17 must not be reported")
 	}
 
-	if _, ok := data["balance_current"]; ok {
-		t.Error("jk02 record has no balance current")
+	// The balance current is 2 bytes at offset 138. Bytes 62 and 63 are the highest and lowest cell, not a current.
+	assertFloat32(t, data, "balance_current", float64(int16(binary.LittleEndian.Uint16(frames[0][138:140])))/1000)
+
+	if _, ok := data["balancer_current"]; ok {
+		t.Error("balancer_current is not a metric")
 	}
 
-	// The record counter is the byte after the record type, the balancer current 2 bytes at offset 62.
+	// 1.5 A at offset 138, a value at offset 62 must not change it.
+	frame := bytes.Clone(frames[0])
+	binary.LittleEndian.PutUint16(frame[138:], 1500)
+	binary.LittleEndian.PutUint16(frame[62:], 0x0204)
+
+	assertFloat32(t, metrics.Values(jk02_24sLayout.Decode(frame)), "balance_current", 1.5)
+
+	// Cell indexes 4 and 2 at offsets 62 and 63, which count from 0.
+	if data["highest_voltage_cell"] != uint8(5) || data["lowest_voltage_cell"] != uint8(3) {
+		t.Errorf("got the highest cell %v and the lowest cell %v, want 5 and 3", data["highest_voltage_cell"], data["lowest_voltage_cell"])
+	}
+
+	// The record counter is the byte after the record type.
 	if got := data["record_counter"]; got != frames[0][5] {
 		t.Errorf("record_counter: got %v, want %v", got, frames[0][5])
 	}
-
-	assertFloat32(t, data, "balancer_current", float64(int16(binary.LittleEndian.Uint16(frames[0][62:64])))/1000)
 }
 
 func TestJk02_32SDecode(t *testing.T) {
@@ -253,6 +266,11 @@ func TestJk02_32SDecode(t *testing.T) {
 	balance := float64(int16(binary.LittleEndian.Uint16(frames[0][170:172]))) / 1000
 
 	assertFloat32(t, data, "balance_current", balance)
+
+	// Cell indexes 3 and 2 at offsets 78 and 79, which count from 0.
+	if data["highest_voltage_cell"] != uint8(4) || data["lowest_voltage_cell"] != uint8(3) {
+		t.Errorf("got the highest cell %v and the lowest cell %v, want 4 and 3", data["highest_voltage_cell"], data["lowest_voltage_cell"])
+	}
 
 	if percent := frames[0][173]; data["battery_percent"] != percent {
 		t.Errorf("battery_percent: got %v, want %v", data["battery_percent"], percent)
@@ -605,8 +623,8 @@ func TestJkBmsBtStatusDecode(t *testing.T) {
 				errors: 166, errorsSize: 4,
 				balancing: 172, health: 190, precharg: 191, charging: 198, discharging: 199, heating: 215,
 			},
-			errorsMask: 1<<0 | 1<<28,
-			wantErrors: "Wire resistance, GPS remote lock",
+			errorsMask: 1<<0 | 1<<4 | 1<<23 | 1<<28,
+			wantErrors: "Wire resistance, Cell overvoltage, Parallel limiter abnormal, GPS remote lock",
 		},
 	}
 
